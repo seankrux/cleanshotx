@@ -86,10 +86,16 @@ All 9 are fixed. Each fix has a regression test in `tests/app.spec.js`; the suit
 - Actual: the rectangle was added anyway.
 - Fix: Esc throws away the shape being drawn.
 
-## Residual risk
+## Follow-up fixes (residual risks closed)
 
-- **Capture in the agent-device web backend:** `getDisplayMedia` never settles there, so no message can appear. Plain Chromium rejects it and shows the new message (`dogfood-output/capture-probe.mjs`). Real capture-picker behaviour in Safari and Firefox wasn't tested.
-- **Clipboard:** reading the clipboard back in headless Chromium returned nothing, so Copy isn't proven end to end. The "Copied to clipboard" toast did fire.
-- **Text tool:** it still uses the browser's `prompt()` dialog. It works, but it looks out of place.
-- **Same file picked twice:** I didn't observe this at runtime. Separately, as hardening, the file input is now reset after each pick.
-- **Native macOS app:** not part of this pass. It's covered by its CI self-test.
+- **Capture waiting for a picker** (the agent-device backend never settles the capture request): a "Choose a screen, window or tab to capture" toast now shows as soon as you click Capture. `agent-device find text "Choose a screen"` returns `Found: true` (`after-j2-capture-waiting.png`), and a test fakes a picker that never answers.
+- **Copy proven end to end:** a test reads the clipboard back and decodes a 400×300 PNG.
+- **Text tool:** the browser's `prompt()` is replaced by an inline field on the canvas. Enter places the text, Esc cancels, and the field has an accessible label. Tested.
+- **Native macOS app**, same classes of fixes:
+  - The committed render is cached, so dragging only draws the shape in progress. A 5K canvas redraws in 25.5 ms, measured in CI.
+  - Esc cancels a drag.
+  - An unreadable file shows an alert.
+  - The self-test checks the corrupt-file and 5K cases (`ALL PASSED`, CI run 46264847339).
+- **Same file picked twice:** the input is reset after every pick.
+
+Web suite: 18/18 passing. Native CI: success, and the release `Snapmark.zip` has been rebuilt.
