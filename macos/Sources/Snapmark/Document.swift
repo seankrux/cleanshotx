@@ -32,7 +32,7 @@ struct Document {
 
     func render(framed: Bool = false) -> CGImage {
         let flat = Document.draw(size: size) { ctx in
-            drawUpright(base, in: CGRect(origin: .zero, size: size), ctx: ctx)
+            Document.drawUpright(base, in: CGRect(origin: .zero, size: size), ctx: ctx)
             for s in shapes { Document.drawShape(s, base: base, in: ctx) }
         }
         return framed ? Document.frame(flat) : flat
