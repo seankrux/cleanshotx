@@ -57,6 +57,21 @@ enum SelfTest {
             try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("selftest.png"))
         }
 
+        let bad = FileManager.default.temporaryDirectory.appendingPathComponent("snapmark-bad.png")
+        try? Data("not an image".utf8).write(to: bad)
+        check("corrupt file is rejected", AppDelegate.load(bad) == nil)
+
+        let big = Document(base: Document.draw(size: CGSize(width: 5120, height: 2880)) { $0.fill(CGRect(x: 0, y: 0, width: 5120, height: 2880)) })
+        let t0 = Date()
+        let canvas = CanvasView(doc: big)
+        canvas.frame = NSRect(x: 0, y: 0, width: 1280, height: 720)
+        if let rep = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds) {
+            for _ in 0..<10 { canvas.cacheDisplay(in: canvas.bounds, to: rep) }
+        }
+        let perFrame = Date().timeIntervalSince(t0) / 10 * 1000
+        print(String(format: "INFO 5K canvas redraw %.1f ms", perFrame))
+        check("5K canvas redraw under 50 ms", perFrame < 50)
+
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1
     }

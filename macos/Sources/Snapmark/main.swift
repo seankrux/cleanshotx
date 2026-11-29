@@ -63,7 +63,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url, let img = Self.load(url) else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let img = Self.load(url) else {
+            let alert = NSAlert()
+            alert.messageText = "Snapmark can't open “\(url.lastPathComponent)”"
+            alert.informativeText = "The file isn't an image, or it's damaged."
+            alert.runModal()
+            return
+        }
         edit(img)
     }
 

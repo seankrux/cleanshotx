@@ -36,3 +36,4 @@ canvas { max-width: 100%; max-height: 100%; box-shadow: 0 4px 24px rgb(0 0 0 / .
   .tools button { flex: none; }
   main { padding: 8px; }
 }
+#text-entry { position: fixed; z-index: 10; min-width: 8ch; padding: 0 2px; border: 1px dashed currentColor; background: rgb(255 255 255 / .85); outline: none; }

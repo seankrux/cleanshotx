@@ -196,8 +196,7 @@ canvas.addEventListener("pointerdown", (e) => {
   if (!doc) return;
   const [x, y] = point(e);
   if (tool === "text") {
-    const text = prompt("Text");
-    if (text) commit({ ...doc, shapes: [...doc.shapes, { type: "text", x1: x, y1: y, text, ...style() }] });
+    editText(e, x, y);
     return;
   }
   if (tool === "step") {
@@ -234,6 +233,36 @@ canvas.addEventListener("pointerup", () => {
   commit({ ...doc, shapes: [...doc.shapes, s] });
 });
 
+// Inline text entry over the canvas: Enter places the text, Esc or an empty field cancels.
+const editText = (e, x, y) => {
+  const st = style();
+  const b = canvas.getBoundingClientRect();
+  const scale = b.width / canvas.width;
+  const input = document.createElement("input");
+  input.id = "text-entry";
+  input.setAttribute("aria-label", "Annotation text");
+  Object.assign(input.style, {
+    left: `${e.clientX}px`, top: `${e.clientY}px`, color: st.color,
+    font: `600 ${(st.width * 5 + 10) * scale}px system-ui, sans-serif`,
+  });
+  document.body.append(input);
+  let done = false;
+  const finish = (keep) => {
+    if (done) return;
+    done = true;
+    const text = input.value.trim();
+    input.remove();
+    if (keep && text) commit({ ...doc, shapes: [...doc.shapes, { type: "text", x1: x, y1: y, text, ...st }] });
+  };
+  input.addEventListener("keydown", (k) => {
+    k.stopPropagation();
+    if (k.key === "Enter") finish(true);
+    if (k.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+  requestAnimationFrame(() => input.focus());
+};
+
 const setTool = (t) => {
   tool = t;
   document.querySelectorAll("[data-tool]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
@@ -250,6 +279,7 @@ const capture = async () => {
     toast("This browser can't capture the screen. Open or paste an image instead");
     return;
   }
+  toast("Choose a screen, window or tab to capture");
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
     const [track] = stream.getVideoTracks();
@@ -261,6 +291,7 @@ const capture = async () => {
     const shot = canvasFrom(video, video.videoWidth, video.videoHeight);
     track.stop();
     await loadBitmap(await new Promise((r) => shot.toBlob(r, "image/png")));
+    toast("Captured");
   } catch (err) {
     toast(err.name === "NotAllowedError"
       ? "Capture was cancelled or blocked. Check the browser's screen recording permission"

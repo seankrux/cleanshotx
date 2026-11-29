@@ -82,10 +82,17 @@ test("arrow, ellipse, pen, highlight, line and step tools add shapes", async ({ 
 test("text tool places typed text", async ({ page }) => {
   await loadSample(page);
   await page.click('[data-tool="text"]');
-  page.once("dialog", (d) => d.accept("Hello"));
   await drag(page, [30, 30], [30, 30]);
+  await expect(page.locator("#text-entry")).toBeFocused();
+  await page.keyboard.type("Hello");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#text-entry")).toHaveCount(0);
   const shape = await page.evaluate(() => window.snapmark.doc.shapes[0]);
   expect(shape).toMatchObject({ type: "text", text: "Hello" });
+  await drag(page, [60, 60], [60, 60]);
+  await page.keyboard.type("discard me");
+  await page.keyboard.press("Escape");
+  expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(1);
 });
 
 test("pixelate removes detail from the region", async ({ page }) => {
@@ -208,4 +215,23 @@ test("drawing on a 5K image stays responsive", async ({ page }) => {
   });
   await page.mouse.up();
   expect(perMove).toBeLessThan(60);
+});
+
+test("copy puts the annotated PNG on the clipboard", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await loadSample(page);
+  await page.click("#copy");
+  await expect(page.locator("#toast")).toHaveText("Copied to clipboard");
+  const size = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const bmp = await createImageBitmap(await item.getType("image/png"));
+    return [bmp.width, bmp.height];
+  });
+  expect(size).toEqual([400, 300]);
+});
+
+test("capture tells the user what to do while the picker is open", async ({ page }) => {
+  await page.evaluate(() => { navigator.mediaDevices.getDisplayMedia = () => new Promise(() => {}); });
+  await page.click("#capture");
+  await expect(page.locator("#toast")).toHaveText(/Choose a screen/);
 });

@@ -3,7 +3,9 @@ import UniformTypeIdentifiers
 
 /// Displays the document scaled to fit and turns mouse drags into shapes.
 final class CanvasView: NSView {
-    var doc: Document { didSet { needsDisplay = true } }
+    var doc: Document { didSet { rendered = doc.render(); needsDisplay = true } }
+    /// The committed shapes rendered once per edit, so drag previews only draw the shape in progress.
+    private var rendered: CGImage
     var tool: Tool = .arrow
     var color: NSColor = .systemRed
     var strokeWidth: CGFloat = 4
@@ -12,6 +14,7 @@ final class CanvasView: NSView {
 
     init(doc: Document) {
         self.doc = doc
+        rendered = doc.render()
         super.init(frame: .zero)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -35,12 +38,17 @@ final class CanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.windowBackgroundColor.setFill()
         bounds.fill()
-        var preview = doc
-        if let d = draft, d.tool != .crop { preview.shapes.append(d) }
-        let img = preview.render()
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let r = imageRect
-        Document.drawUpright(img, in: r, ctx: ctx)
+        Document.drawUpright(rendered, in: r, ctx: ctx)
+        if let d = draft, d.tool != .crop {
+            ctx.saveGState()
+            ctx.clip(to: r)
+            ctx.translateBy(x: r.minX, y: r.minY)
+            ctx.scaleBy(x: r.width / doc.size.width, y: r.height / doc.size.height)
+            Document.drawShape(d, base: doc.base, in: ctx)
+            ctx.restoreGState()
+        }
         if let d = draft, d.tool == .crop {
             let sx = r.width / doc.size.width
             let cr = CGRect(x: r.minX + d.rect.minX * sx, y: r.minY + d.rect.minY * sx,
@@ -52,7 +60,21 @@ final class CanvasView: NSView {
         }
     }
 
+    override var acceptsFirstResponder: Bool { true }
+
+    /// Esc abandons the shape being dragged.
+    override func cancelOperation(_ sender: Any?) {
+        guard draft != nil else { return }
+        draft = nil
+        needsDisplay = true
+    }
+
+    override func keyDown(with e: NSEvent) {
+        if e.keyCode == 53 { cancelOperation(nil) } else { super.keyDown(with: e) }
+    }
+
     override func mouseDown(with e: NSEvent) {
+        window?.makeFirstResponder(self)
         let p = toImage(e)
         switch tool {
         case .text:
