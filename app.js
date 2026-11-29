@@ -1,0 +1,308 @@
+const $ = (s) => document.querySelector(s);
+const canvas = $("#canvas");
+const ctx = canvas.getContext("2d");
+const colorInput = $("#color");
+const widthInput = $("#width");
+
+// Document state: an immutable base bitmap plus vector shapes drawn over it.
+let doc = null; // { base: HTMLCanvasElement, shapes: Shape[] }
+const past = [];
+const future = [];
+let tool = "arrow";
+let draft = null;
+
+const toast = (msg) => {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 1800);
+};
+
+const commit = (next) => {
+  if (doc) past.push(doc);
+  future.length = 0;
+  doc = next;
+  render();
+};
+
+const canvasFrom = (source, w, h) => {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  c.getContext("2d").drawImage(source, 0, 0, w, h);
+  return c;
+};
+
+const loadBitmap = async (blob) => {
+  const bmp = await createImageBitmap(blob);
+  past.length = 0;
+  future.length = 0;
+  doc = null;
+  commit({ base: canvasFrom(bmp, bmp.width, bmp.height), shapes: [] });
+  canvas.hidden = false;
+  $("#empty").hidden = true;
+};
+
+// ---------- drawing ----------
+const arrowHead = (g, x1, y1, x2, y2, w) => {
+  const a = Math.atan2(y2 - y1, x2 - x1);
+  const len = Math.max(12, w * 4);
+  g.beginPath();
+  g.moveTo(x2, y2);
+  g.lineTo(x2 - len * Math.cos(a - 0.45), y2 - len * Math.sin(a - 0.45));
+  g.lineTo(x2 - len * Math.cos(a + 0.45), y2 - len * Math.sin(a + 0.45));
+  g.closePath();
+  g.fill();
+};
+
+const norm = ({ x1, y1, x2, y2 }) => ({
+  x: Math.min(x1, x2), y: Math.min(y1, y2),
+  w: Math.abs(x2 - x1), h: Math.abs(y2 - y1),
+});
+
+const drawShape = (g, s, base) => {
+  g.save();
+  g.strokeStyle = g.fillStyle = s.color;
+  g.lineWidth = s.width;
+  g.lineCap = g.lineJoin = "round";
+  const r = norm(s);
+  switch (s.type) {
+    case "arrow":
+      g.beginPath(); g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2); g.stroke();
+      arrowHead(g, s.x1, s.y1, s.x2, s.y2, s.width);
+      break;
+    case "line":
+      g.beginPath(); g.moveTo(s.x1, s.y1); g.lineTo(s.x2, s.y2); g.stroke();
+      break;
+    case "rect":
+      g.strokeRect(r.x, r.y, r.w, r.h);
+      break;
+    case "ellipse":
+      g.beginPath();
+      g.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, 0, 0, Math.PI * 2);
+      g.stroke();
+      break;
+    case "pen":
+    case "highlight":
+      if (s.type === "highlight") { g.globalAlpha = 0.35; g.lineWidth = s.width * 4; }
+      g.beginPath();
+      s.points.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      g.stroke();
+      break;
+    case "text":
+      g.font = `600 ${s.width * 5 + 10}px system-ui, sans-serif`;
+      g.textBaseline = "top";
+      g.fillText(s.text, s.x1, s.y1);
+      break;
+    case "step": {
+      const rad = s.width * 2 + 12;
+      g.beginPath(); g.arc(s.x1, s.y1, rad, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#fff";
+      g.font = `700 ${rad}px system-ui, sans-serif`;
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(String(s.n), s.x1, s.y1 + 1);
+      break;
+    }
+    case "pixelate": {
+      if (r.w < 2 || r.h < 2) break;
+      const block = Math.max(6, s.width * 3);
+      const sw = Math.max(1, Math.round(r.w / block));
+      const sh = Math.max(1, Math.round(r.h / block));
+      const tiny = document.createElement("canvas");
+      tiny.width = sw; tiny.height = sh;
+      tiny.getContext("2d").drawImage(base, r.x, r.y, r.w, r.h, 0, 0, sw, sh);
+      g.imageSmoothingEnabled = false;
+      g.drawImage(tiny, 0, 0, sw, sh, r.x, r.y, r.w, r.h);
+      break;
+    }
+    case "crop":
+      g.fillStyle = "rgb(0 0 0 / .45)";
+      g.fillRect(0, 0, base.width, base.height);
+      g.clearRect(r.x, r.y, r.w, r.h);
+      g.drawImage(base, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h);
+      doc.shapes.forEach((sh) => drawShape(g, sh, base));
+      g.setLineDash([6, 4]); g.lineWidth = 1.5; g.strokeStyle = "#fff";
+      g.strokeRect(r.x, r.y, r.w, r.h);
+      break;
+  }
+  g.restore();
+};
+
+const composite = (d) => {
+  const c = canvasFrom(d.base, d.base.width, d.base.height);
+  const g = c.getContext("2d");
+  d.shapes.forEach((s) => drawShape(g, s, d.base));
+  return c;
+};
+
+const render = () => {
+  if (!doc) return;
+  canvas.width = doc.base.width;
+  canvas.height = doc.base.height;
+  ctx.drawImage(composite(doc), 0, 0);
+  if (draft) drawShape(ctx, draft, doc.base);
+  $("#undo").disabled = !past.length;
+  $("#redo").disabled = !future.length;
+};
+
+const framed = (src) => {
+  const pad = Math.round(Math.max(src.width, src.height) * 0.08);
+  const c = document.createElement("canvas");
+  c.width = src.width + pad * 2;
+  c.height = src.height + pad * 2;
+  const g = c.getContext("2d");
+  const grad = g.createLinearGradient(0, 0, c.width, c.height);
+  grad.addColorStop(0, "#7f7fd5"); grad.addColorStop(0.5, "#86a8e7"); grad.addColorStop(1, "#91eae4");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, c.width, c.height);
+  g.shadowColor = "rgb(0 0 0 / .3)"; g.shadowBlur = pad / 2; g.shadowOffsetY = pad / 8;
+  g.drawImage(src, pad, pad);
+  return c;
+};
+
+const exportCanvas = () => {
+  const c = composite(doc);
+  return $("#frame").checked ? framed(c) : c;
+};
+const exportBlob = () => new Promise((res) => exportCanvas().toBlob(res, "image/png"));
+
+// ---------- input ----------
+const point = (e) => {
+  const b = canvas.getBoundingClientRect();
+  return [
+    Math.round((e.clientX - b.left) * (canvas.width / b.width)),
+    Math.round((e.clientY - b.top) * (canvas.height / b.height)),
+  ];
+};
+
+const style = () => ({ color: colorInput.value, width: Number(widthInput.value) });
+
+canvas.addEventListener("pointerdown", (e) => {
+  if (!doc) return;
+  const [x, y] = point(e);
+  if (tool === "text") {
+    const text = prompt("Text");
+    if (text) commit({ ...doc, shapes: [...doc.shapes, { type: "text", x1: x, y1: y, text, ...style() }] });
+    return;
+  }
+  if (tool === "step") {
+    const n = doc.shapes.filter((s) => s.type === "step").length + 1;
+    commit({ ...doc, shapes: [...doc.shapes, { type: "step", x1: x, y1: y, n, ...style() }] });
+    return;
+  }
+  canvas.setPointerCapture(e.pointerId);
+  draft = { type: tool, x1: x, y1: y, x2: x, y2: y, points: [[x, y]], ...style() };
+});
+
+canvas.addEventListener("pointermove", (e) => {
+  if (!draft) return;
+  const [x, y] = point(e);
+  draft.x2 = x; draft.y2 = y;
+  draft.points.push([x, y]);
+  render();
+});
+
+canvas.addEventListener("pointerup", () => {
+  if (!draft) return;
+  const s = draft;
+  draft = null;
+  const r = norm(s);
+  const tiny = r.w < 3 && r.h < 3 && s.points.length < 3;
+  if (tiny) return render();
+  if (s.type === "crop") {
+    const flat = composite(doc);
+    const base = document.createElement("canvas");
+    base.width = r.w; base.height = r.h;
+    base.getContext("2d").drawImage(flat, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    return commit({ base, shapes: [] });
+  }
+  commit({ ...doc, shapes: [...doc.shapes, s] });
+});
+
+const setTool = (t) => {
+  tool = t;
+  document.querySelectorAll("[data-tool]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
+};
+document.querySelectorAll("[data-tool]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
+
+const undo = () => { if (past.length) { future.push(doc); doc = past.pop(); render(); } };
+const redo = () => { if (future.length) { past.push(doc); doc = future.pop(); render(); } };
+$("#undo").onclick = undo;
+$("#redo").onclick = redo;
+
+const capture = async () => {
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    const [track] = stream.getVideoTracks();
+    const video = document.createElement("video");
+    video.srcObject = stream;
+    video.muted = true;
+    await video.play();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const shot = canvasFrom(video, video.videoWidth, video.videoHeight);
+    track.stop();
+    await loadBitmap(await new Promise((r) => shot.toBlob(r, "image/png")));
+  } catch (err) {
+    if (err.name !== "NotAllowedError") toast(`Capture failed: ${err.message}`);
+  }
+};
+$("#capture").onclick = capture;
+
+$("#file").onchange = (e) => e.target.files[0] && loadBitmap(e.target.files[0]);
+
+const save = async () => {
+  if (!doc) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await exportBlob());
+  a.download = `snapmark-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast("Saved");
+};
+const copy = async () => {
+  if (!doc) return;
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": exportBlob() })]);
+    toast("Copied to clipboard");
+  } catch (err) {
+    toast(`Copy failed: ${err.message}`);
+  }
+};
+$("#save").onclick = save;
+$("#copy").onclick = copy;
+
+window.addEventListener("paste", (e) => {
+  const item = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"));
+  if (item) loadBitmap(item.getAsFile());
+});
+const stage = $("#stage");
+stage.addEventListener("dragover", (e) => { e.preventDefault(); stage.classList.add("drag"); });
+stage.addEventListener("dragleave", () => stage.classList.remove("drag"));
+stage.addEventListener("drop", (e) => {
+  e.preventDefault();
+  stage.classList.remove("drag");
+  const f = [...e.dataTransfer.files].find((x) => x.type.startsWith("image/"));
+  if (f) loadBitmap(f);
+});
+
+const keys = { a: "arrow", r: "rect", e: "ellipse", l: "line", p: "pen", h: "highlight", t: "text", n: "step", b: "pixelate", k: "crop" };
+window.addEventListener("keydown", (e) => {
+  if (e.target.matches("input")) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  if (mod && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (mod && k === "y") { e.preventDefault(); redo(); }
+  else if (mod && k === "s") { e.preventDefault(); save(); }
+  else if (mod && k === "c" && doc) { e.preventDefault(); copy(); }
+  else if (!mod && k === "c") capture();
+  else if (!mod && k === "o") $("#file").click();
+  else if (!mod && keys[k]) setTool(keys[k]);
+});
+
+render();
+$("#undo").disabled = $("#redo").disabled = true;
+
+// Test/automation hook.
+window.snapmark = { loadBitmap, exportBlob, get doc() { return doc; }, undo, redo, setTool };
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

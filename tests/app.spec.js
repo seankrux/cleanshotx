@@ -1,0 +1,137 @@
+import { test, expect } from "@playwright/test";
+
+// Loads a 400x300 test image: left half white, right half a 2x2-px checkerboard.
+const loadSample = (page) =>
+  page.evaluate(async () => {
+    const c = document.createElement("canvas");
+    c.width = 400; c.height = 300;
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, 400, 300);
+    for (let x = 200; x < 400; x += 2) for (let y = 0; y < 300; y += 2) {
+      g.fillStyle = (x + y) % 4 ? "#000" : "#0f0"; g.fillRect(x, y, 2, 2);
+    }
+    await window.snapmark.loadBitmap(await new Promise((r) => c.toBlob(r)));
+  });
+
+// Reads the exported PNG and returns its size plus RGBA at the given points.
+const exported = (page, pts = []) =>
+  page.evaluate(async (pts) => {
+    const bmp = await createImageBitmap(await window.snapmark.exportBlob());
+    const c = new OffscreenCanvas(bmp.width, bmp.height);
+    const g = c.getContext("2d");
+    g.drawImage(bmp, 0, 0);
+    return { w: bmp.width, h: bmp.height, px: pts.map(([x, y]) => [...g.getImageData(x, y, 1, 1).data]) };
+  }, pts);
+
+// Drags across the canvas in image coordinates.
+const drag = async (page, [x1, y1], [x2, y2]) => {
+  const b = await page.locator("#canvas").boundingBox();
+  const sx = b.width / 400, sy = b.height / 300;
+  await page.mouse.move(b.x + x1 * sx, b.y + y1 * sy);
+  await page.mouse.down();
+  await page.mouse.move(b.x + ((x1 + x2) / 2) * sx, b.y + ((y1 + y2) / 2) * sy, { steps: 4 });
+  await page.mouse.move(b.x + x2 * sx, b.y + y2 * sy, { steps: 4 });
+  await page.mouse.up();
+};
+
+test.beforeEach(async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.errors = errors;
+  await page.goto("/");
+});
+test.afterEach(async ({ page }) => expect(page.errors).toEqual([]));
+
+test("screen capture produces an editable image", async ({ page }) => {
+  await expect(page.locator("#empty")).toBeVisible();
+  await page.click("#capture");
+  await expect(page.locator("#canvas")).toBeVisible();
+  const { w, h } = await exported(page);
+  expect(w).toBeGreaterThan(0);
+  expect(h).toBeGreaterThan(0);
+});
+
+test("rectangle draws in the chosen color, undo and redo work", async ({ page }) => {
+  await loadSample(page);
+  await page.click('[data-tool="rect"]');
+  await page.locator("#color").fill("#0000ff");
+  await drag(page, [20, 20], [150, 120]);
+  let { px } = await exported(page, [[20, 70]]);
+  expect(px[0].slice(0, 3)).toEqual([0, 0, 255]);
+  await page.click("#undo");
+  ({ px } = await exported(page, [[20, 70]]));
+  expect(px[0].slice(0, 3)).toEqual([255, 255, 255]);
+  await page.click("#redo");
+  ({ px } = await exported(page, [[20, 70]]));
+  expect(px[0].slice(0, 3)).toEqual([0, 0, 255]);
+});
+
+test("arrow, ellipse, pen, highlight, line and step tools add shapes", async ({ page }) => {
+  await loadSample(page);
+  for (const t of ["arrow", "ellipse", "pen", "highlight", "line"]) {
+    await page.click(`[data-tool="${t}"]`);
+    await drag(page, [20, 20], [180, 200]);
+  }
+  await page.click('[data-tool="step"]');
+  await drag(page, [100, 250], [100, 250]);
+  await drag(page, [150, 250], [150, 250]);
+  const shapes = await page.evaluate(() => window.snapmark.doc.shapes.map((s) => s.n ?? s.type));
+  expect(shapes).toEqual(["arrow", "ellipse", "pen", "highlight", "line", 1, 2]);
+});
+
+test("text tool places typed text", async ({ page }) => {
+  await loadSample(page);
+  await page.click('[data-tool="text"]');
+  page.once("dialog", (d) => d.accept("Hello"));
+  await drag(page, [30, 30], [30, 30]);
+  const shape = await page.evaluate(() => window.snapmark.doc.shapes[0]);
+  expect(shape).toMatchObject({ type: "text", text: "Hello" });
+});
+
+test("pixelate removes detail from the region", async ({ page }) => {
+  await loadSample(page);
+  const before = await exported(page, [[250, 50], [252, 50]]);
+  expect(before.px[0]).not.toEqual(before.px[1]);
+  await page.click('[data-tool="pixelate"]');
+  await drag(page, [210, 10], [390, 290]);
+  const after = await exported(page, [[250, 50], [252, 50]]);
+  expect(after.px[0]).toEqual(after.px[1]);
+});
+
+test("crop shrinks the image and is undoable", async ({ page }) => {
+  await loadSample(page);
+  await page.click('[data-tool="crop"]');
+  await drag(page, [50, 50], [250, 150]);
+  expect(await exported(page)).toMatchObject({ w: 200, h: 100 });
+  await page.keyboard.press("Control+z");
+  expect(await exported(page)).toMatchObject({ w: 400, h: 300 });
+});
+
+test("frame export pads the image", async ({ page }) => {
+  await loadSample(page);
+  await page.check("#frame");
+  const { w, h } = await exported(page);
+  expect([w, h]).toEqual([464, 364]);
+});
+
+test("save downloads a PNG", async ({ page }) => {
+  await loadSample(page);
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#save")]);
+  expect(dl.suggestedFilename()).toMatch(/^snapmark-.*\.png$/);
+});
+
+test("keyboard shortcuts switch tools", async ({ page }) => {
+  await page.keyboard.press("b");
+  await expect(page.locator('[data-tool="pixelate"]')).toHaveAttribute("aria-pressed", "true");
+});
+
+test("installable: manifest loads and service worker activates for offline use", async ({ page, context }) => {
+  const m = await (await page.request.get("/manifest.webmanifest")).json();
+  expect(m).toMatchObject({ name: "Snapmark", display: "standalone" });
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator(".brand")).toHaveText("Snapmark");
+  await context.setOffline(false);
+});

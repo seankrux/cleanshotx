@@ -1,0 +1,3 @@
+{ "name": "Snapmark", "short_name": "Snapmark", "start_url": "./", "scope": "./", "display": "standalone",
+  "background_color": "#f4f4f6", "theme_color": "#0a66ff",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }] }
