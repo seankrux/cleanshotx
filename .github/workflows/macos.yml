@@ -1,0 +1,30 @@
+name: macOS app
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Snapmark.app
+        run: macos/bundle.sh
+      - name: Rendering self-test
+        run: SNAPMARK_SELFTEST_OUT=macos/build macos/build/Snapmark.app/Contents/MacOS/Snapmark --selftest
+      - name: Launch smoke test (menu bar app stays up)
+        run: |
+          macos/build/Snapmark.app/Contents/MacOS/Snapmark & PID=$!
+          sleep 5; kill -0 $PID && echo "running after 5s"; kill $PID
+      - name: Editor window snapshot
+        run: |
+          macos/build/Snapmark.app/Contents/MacOS/Snapmark --open docs/screenshot-desktop.png --snapshot macos/build/editor.png
+          file macos/build/editor.png
+      - name: Verify bundle
+        run: |
+          codesign --verify --deep --strict macos/build/Snapmark.app && echo "codesign ok"
+          lipo -archs macos/build/Snapmark.app/Contents/MacOS/Snapmark
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Snapmark-macOS
+          path: |
+            macos/build/Snapmark.zip
+            macos/build/selftest.png
+            macos/build/editor.png
