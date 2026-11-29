@@ -20,7 +20,7 @@ log("OPEN focusable:", stops.includes("file"), "color accessible name:", await p
 // J-OPEN via file chooser
 const [fc] = await Promise.all([p.waitForEvent("filechooser"), p.click("#open")]);
 await fc.setFiles(await file(800,500));
-await p.waitForSelector("#canvas:not([hidden])"); log("OPEN: canvas visible", await p.evaluate(()=>[canvas.width,canvas.height]));
+await p.waitForSelector("#board:not([hidden])"); log("OPEN: canvas visible", await p.evaluate(()=>[canvas.width,canvas.height]));
 // re-open same file again (input change event)
 const [fc2] = await Promise.all([p.waitForEvent("filechooser"), p.click("#open")]);
 await fc2.setFiles(await file(800,500)); await p.waitForTimeout(300);

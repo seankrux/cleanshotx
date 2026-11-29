@@ -19,6 +19,7 @@ All 9 are fixed. Each fix has a regression test in `tests/app.spec.js`; the suit
 | Journey | Before | After |
 |---|---|---|
 | Open image (mouse) | Works, 800×500 loaded | Works |
+| Board hidden before any image is loaded | n/a | Pass (a CSS regression introduced and fixed during this pass) |
 | Open image (keyboard only) | **Fail**: Open never in the tab order | Pass: `capture \| open \| arrow …` |
 | Capture screen | Works with a fake source (1280×720) | Works; blocked or unsupported capture now shows a message |
 | Paste / drop image | Works (320×200, 250×150) | Works |
@@ -27,7 +28,7 @@ All 9 are fixed. Each fix has a regression test in `tests/app.spec.js`; the suit
 | Save PNG | Works (18,380-byte download) | Works |
 | Replace image with unsaved edits | **Fail**: 6 shapes and history silently lost | Pass: undo brings the previous image back, with a toast |
 | Corrupt file | **Fail**: uncaught `The source image could not be decoded.`, no message | Pass: toast, no page error |
-| Large image (5120×2880) drawing | **Fail**: 202.6 ms per pointer move (~5 fps) | Pass: 20.2 ms |
+| Large image (5120×2880) drawing | **Fail**: 202.6 ms per pointer move (~5 fps) | Pass: 0.1 ms |
 | Mobile 390 px | Toolbar 225 px tall, canvas 239 px | Toolbar 175 px, canvas 249 px, no horizontal overflow |
 | Dark mode | White on `rgb(61,139,255)` for the pressed tool, readable | Same |
 | Offline after first load | Works | Works |
@@ -53,7 +54,7 @@ All 9 are fixed. Each fix has a regression test in `tests/app.spec.js`; the suit
 - Repro: open a 5120×2880 image, choose Pen and drag.
 - Expected: under about 16–50 ms per move.
 - Actual: 202.6 ms per pointer move; a 16-step drag took 3,840 ms. Every move redrew the whole image and every shape.
-- Fix: the finished shapes are cached as one image and only the shape being drawn is redrawn. Now 20.2 ms per move.
+- Fix: the finished shapes are cached as one image, and the shape being drawn goes on its own overlay canvas, so a pointer move never repaints the image. Now 0.1 ms per move. (An earlier cache-only fix measured 20.2 ms, but on the loaded box it hit 86.6 ms and failed the test.)
 
 **SM-004 · Medium · diagnostics · A corrupt or non-image file fails silently**
 - Repro: open a file named `bad.png` containing the text "not an image".

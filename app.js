@@ -1,6 +1,8 @@
 const $ = (s) => document.querySelector(s);
 const canvas = $("#canvas");
 const ctx = canvas.getContext("2d");
+const overlay = $("#overlay");
+const octx = overlay.getContext("2d");
 const colorInput = $("#color");
 const widthInput = $("#width");
 
@@ -44,7 +46,7 @@ const loadBitmap = async (blob) => {
   }
   commit({ base: canvasFrom(bmp, bmp.width, bmp.height), shapes: [] });
   if (past.length) toast("Opened new image. Undo brings back the previous one");
-  canvas.hidden = false;
+  $("#board").hidden = false;
   $("#empty").hidden = true;
 };
 
@@ -146,13 +148,15 @@ const render = () => {
   $("#redo").disabled = !future.length;
   $("#copy").disabled = $("#save").disabled = empty;
   if (empty) return;
-  if (cache.doc !== doc) cache = { doc, canvas: composite(doc) };
-  if (canvas.width !== doc.base.width || canvas.height !== doc.base.height) {
-    canvas.width = doc.base.width;
-    canvas.height = doc.base.height;
+  if (cache.doc !== doc) {
+    cache = { doc, canvas: composite(doc) };
+    canvas.width = overlay.width = doc.base.width;
+    canvas.height = overlay.height = doc.base.height;
+    ctx.drawImage(cache.canvas, 0, 0);
   }
-  ctx.drawImage(cache.canvas, 0, 0);
-  if (draft) drawShape(ctx, draft, doc.base);
+  // The shape being drawn lives on its own layer, so a pointer move never repaints the whole image.
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+  if (draft) drawShape(octx, draft, doc.base);
 };
 
 const framed = (src) => {
