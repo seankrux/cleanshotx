@@ -26,3 +26,9 @@ canvas { max-width: 100%; max-height: 100%; box-shadow: 0 4px 24px rgb(0 0 0 / .
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 #toast.show { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+@media (max-width: 600px) {
+  .bar { gap: 6px; padding: 6px 12px; }
+  .tools { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .tools button { flex: none; }
+  main { padding: 8px; }
+}

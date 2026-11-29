@@ -35,11 +35,15 @@ const canvasFrom = (source, w, h) => {
 };
 
 const loadBitmap = async (blob) => {
-  const bmp = await createImageBitmap(blob);
-  past.length = 0;
-  future.length = 0;
-  doc = null;
+  let bmp;
+  try {
+    bmp = await createImageBitmap(blob);
+  } catch {
+    toast("That file isn't an image Snapmark can open");
+    return;
+  }
   commit({ base: canvasFrom(bmp, bmp.width, bmp.height), shapes: [] });
+  if (past.length) toast("Opened new image. Undo brings back the previous one");
   canvas.hidden = false;
   $("#empty").hidden = true;
 };
@@ -120,8 +124,7 @@ const drawShape = (g, s, base) => {
       g.fillStyle = "rgb(0 0 0 / .45)";
       g.fillRect(0, 0, base.width, base.height);
       g.clearRect(r.x, r.y, r.w, r.h);
-      g.drawImage(base, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h);
-      doc.shapes.forEach((sh) => drawShape(g, sh, base));
+      g.drawImage(cache.canvas, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h);
       g.setLineDash([6, 4]); g.lineWidth = 1.5; g.strokeStyle = "#fff";
       g.strokeRect(r.x, r.y, r.w, r.h);
       break;
@@ -136,14 +139,20 @@ const composite = (d) => {
   return c;
 };
 
+let cache = { doc: null, canvas: null };
 const render = () => {
-  if (!doc) return;
-  canvas.width = doc.base.width;
-  canvas.height = doc.base.height;
-  ctx.drawImage(composite(doc), 0, 0);
-  if (draft) drawShape(ctx, draft, doc.base);
+  const empty = !doc;
   $("#undo").disabled = !past.length;
   $("#redo").disabled = !future.length;
+  $("#copy").disabled = $("#save").disabled = empty;
+  if (empty) return;
+  if (cache.doc !== doc) cache = { doc, canvas: composite(doc) };
+  if (canvas.width !== doc.base.width || canvas.height !== doc.base.height) {
+    canvas.width = doc.base.width;
+    canvas.height = doc.base.height;
+  }
+  ctx.drawImage(cache.canvas, 0, 0);
+  if (draft) drawShape(ctx, draft, doc.base);
 };
 
 const framed = (src) => {
@@ -170,9 +179,10 @@ const exportBlob = () => new Promise((res) => exportCanvas().toBlob(res, "image/
 // ---------- input ----------
 const point = (e) => {
   const b = canvas.getBoundingClientRect();
+  const clamp = (v, max) => Math.min(Math.max(Math.round(v), 0), max);
   return [
-    Math.round((e.clientX - b.left) * (canvas.width / b.width)),
-    Math.round((e.clientY - b.top) * (canvas.height / b.height)),
+    clamp((e.clientX - b.left) * (canvas.width / b.width), canvas.width),
+    clamp((e.clientY - b.top) * (canvas.height / b.height), canvas.height),
   ];
 };
 
@@ -232,6 +242,10 @@ $("#undo").onclick = undo;
 $("#redo").onclick = redo;
 
 const capture = async () => {
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    toast("This browser can't capture the screen. Open or paste an image instead");
+    return;
+  }
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
     const [track] = stream.getVideoTracks();
@@ -244,12 +258,18 @@ const capture = async () => {
     track.stop();
     await loadBitmap(await new Promise((r) => shot.toBlob(r, "image/png")));
   } catch (err) {
-    if (err.name !== "NotAllowedError") toast(`Capture failed: ${err.message}`);
+    toast(err.name === "NotAllowedError"
+      ? "Capture was cancelled or blocked. Check the browser's screen recording permission"
+      : `Capture failed: ${err.message}`);
   }
 };
 $("#capture").onclick = capture;
 
-$("#file").onchange = (e) => e.target.files[0] && loadBitmap(e.target.files[0]);
+$("#open").onclick = () => $("#file").click();
+$("#file").onchange = (e) => {
+  if (e.target.files[0]) loadBitmap(e.target.files[0]);
+  e.target.value = "";
+};
 
 const save = async () => {
   if (!doc) return;
@@ -289,6 +309,7 @@ stage.addEventListener("drop", (e) => {
 const keys = { a: "arrow", r: "rect", e: "ellipse", l: "line", p: "pen", h: "highlight", t: "text", n: "step", b: "pixelate", k: "crop" };
 window.addEventListener("keydown", (e) => {
   if (e.target.matches("input")) return;
+  if (e.key === "Escape" && draft) { draft = null; render(); return; }
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
   if (mod && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
@@ -301,7 +322,6 @@ window.addEventListener("keydown", (e) => {
 });
 
 render();
-$("#undo").disabled = $("#redo").disabled = true;
 
 // Test/automation hook.
 window.snapmark = { loadBitmap, exportBlob, get doc() { return doc; }, undo, redo, setTool };

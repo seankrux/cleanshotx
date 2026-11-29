@@ -135,3 +135,77 @@ test("installable: manifest loads and service worker activates for offline use",
   await expect(page.locator(".brand")).toHaveText("Snapmark");
   await context.setOffline(false);
 });
+
+test("Open is reachable by keyboard and opens the file picker", async ({ page }) => {
+  let reached = false;
+  for (let i = 0; i < 4 && !reached; i++) {
+    await page.keyboard.press("Tab");
+    reached = await page.evaluate(() => document.activeElement.id === "open");
+  }
+  expect(reached).toBe(true);
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.keyboard.press("Enter")]);
+  expect(chooser).toBeTruthy();
+});
+
+test("opening a new image keeps the previous one recoverable with undo", async ({ page }) => {
+  await loadSample(page);
+  await page.click('[data-tool="rect"]');
+  await drag(page, [20, 20], [150, 120]);
+  await loadSample(page);
+  expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(0);
+  await page.click("#undo");
+  expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(1);
+});
+
+test("a corrupt file shows an error instead of throwing", async ({ page }) => {
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#open")]);
+  await chooser.setFiles({ name: "bad.png", mimeType: "image/png", buffer: Buffer.from("nope") });
+  await expect(page.locator("#toast")).toHaveText(/isn't an image/);
+  await expect(page.locator("#empty")).toBeVisible();
+});
+
+test("copy and save are disabled until there is an image", async ({ page }) => {
+  await expect(page.locator("#save")).toBeDisabled();
+  await expect(page.locator("#copy")).toBeDisabled();
+  await loadSample(page);
+  await expect(page.locator("#save")).toBeEnabled();
+});
+
+test("Escape cancels a shape mid-drag and points clamp to the image", async ({ page }) => {
+  await loadSample(page);
+  await page.click('[data-tool="rect"]');
+  const b = await page.locator("#canvas").boundingBox();
+  await page.mouse.move(b.x + 10, b.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 100, b.y + 100, { steps: 3 });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(0);
+  await page.click('[data-tool="line"]');
+  await page.mouse.move(b.x + b.width - 5, b.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width + 300, b.y + 20, { steps: 3 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => window.snapmark.doc.shapes[0].x2)).toBe(400);
+});
+
+test("drawing on a 5K image stays responsive", async ({ page }) => {
+  await page.evaluate(async () => {
+    const c = document.createElement("canvas");
+    c.width = 5120; c.height = 2880;
+    c.getContext("2d").fillRect(0, 0, 5120, 2880);
+    await window.snapmark.loadBitmap(await new Promise((r) => c.toBlob(r)));
+  });
+  await page.click('[data-tool="pen"]');
+  const b = await page.locator("#canvas").boundingBox();
+  await page.mouse.move(b.x + 50, b.y + 50);
+  await page.mouse.down();
+  const perMove = await page.evaluate(() => {
+    const r = canvas.getBoundingClientRect();
+    const t = performance.now();
+    for (let i = 0; i < 10; i++) canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: r.left + 60 + i * 5, clientY: r.top + 60, bubbles: true }));
+    return (performance.now() - t) / 10;
+  });
+  await page.mouse.up();
+  expect(perMove).toBeLessThan(60);
+});
