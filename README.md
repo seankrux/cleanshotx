@@ -4,7 +4,20 @@ Capture a screen, window or tab, annotate it, and save or copy a PNG. Runs in an
 
 ![Snapmark](docs/screenshot-desktop.png)
 
-## Run
+## Native macOS app
+
+A menu bar app (`macos/`, Swift + AppKit, macOS 13+, universal arm64/x86_64).
+
+- Download `Snapmark.zip` from [Releases](https://github.com/seankrux/cleanshotx/releases/latest), unzip, and move `Snapmark.app` to Applications. It's ad-hoc signed, so the first time, right-click it and choose **Open**.
+- Menu bar icon: **Capture Area** (⌥⇧⌘4), **Capture Window** (⌥⇧⌘5), **Capture Screen** (⌥⇧⌘3), **Open Image…** (⌘O).
+- The editor has the same tools as the web version, plus undo/redo, Copy, Save… and Frame.
+- Capture uses the system `screencapture`, so macOS asks for Screen Recording permission on first use.
+- Build locally with `macos/bundle.sh`. Run the rendering self-test with `Snapmark.app/Contents/MacOS/Snapmark --selftest`.
+
+![Native editor](docs/macos-editor.png)
+
+## Web version
+
 
 ```sh
 npm start            # serves on http://127.0.0.1:4173
