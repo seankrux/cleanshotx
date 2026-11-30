@@ -17,6 +17,8 @@ struct Shape {
     var text: String = ""
     var number: Int = 0
 
+    var textPointSize: CGFloat { width * 5 + 10 }
+
     var rect: CGRect {
         CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
                width: abs(end.x - start.x), height: abs(end.y - start.y))
@@ -31,18 +33,23 @@ struct Document {
     var size: CGSize { CGSize(width: base.width, height: base.height) }
 
     func render(framed: Bool = false) -> CGImage {
-        let flat = Document.draw(size: size) { ctx in
-            Document.drawUpright(base, in: CGRect(origin: .zero, size: size), ctx: ctx)
-            for s in shapes { Document.drawShape(s, base: base, in: ctx) }
-        }
+        let flat = render(region: CGRect(origin: .zero, size: size))
         return framed ? Document.frame(flat) : flat
     }
 
     func cropped(to r: CGRect) -> Document {
-        let r = r.integral.intersection(CGRect(origin: .zero, size: size))
-        let flat = render()
-        guard r.width >= 1, r.height >= 1, let c = flat.cropping(to: r) else { return self }
-        return Document(base: c)
+        let region = r.integral.intersection(CGRect(origin: .zero, size: size))
+        guard !region.isEmpty else { return self }
+        return Document(base: render(region: region))
+    }
+
+    private func render(region: CGRect) -> CGImage {
+        // Draw into an independent, crop-sized buffer in the original image coordinates.
+        Document.draw(size: region.size) { ctx in
+            ctx.translateBy(x: -region.minX, y: -region.minY)
+            Document.drawUpright(base, in: CGRect(origin: .zero, size: size), ctx: ctx)
+            for shape in shapes { Document.drawShape(shape, base: base, in: ctx) }
+        }
     }
 
     /// Draws into a top-left-origin bitmap context the size of the image.
@@ -101,7 +108,7 @@ struct Document {
             for p in s.points.dropFirst() { ctx.addLine(to: p) }
             ctx.strokePath()
         case .text:
-            let font = NSFont.systemFont(ofSize: s.width * 5 + 10, weight: .semibold)
+            let font = NSFont.systemFont(ofSize: s.textPointSize, weight: .semibold)
             (s.text as NSString).draw(at: s.start, withAttributes: [.font: font, .foregroundColor: s.color])
         case .step:
             let rad = s.width * 2 + 12

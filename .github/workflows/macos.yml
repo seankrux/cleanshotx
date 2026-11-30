@@ -1,30 +1,77 @@
 name: macOS app
-on: [push, workflow_dispatch]
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Build Snapmark.app
         run: macos/bundle.sh
       - name: Rendering self-test
-        run: SNAPMARK_SELFTEST_OUT=macos/build macos/build/Snapmark.app/Contents/MacOS/Snapmark --selftest
+        run: |
+          SNAPMARK_SELFTEST_OUT=macos/build macos/build/Snapmark.app/Contents/MacOS/Snapmark --selftest
+          test -s macos/build/selftest.png
       - name: Launch smoke test (menu bar app stays up)
         run: |
-          macos/build/Snapmark.app/Contents/MacOS/Snapmark & PID=$!
-          sleep 5; kill -0 $PID && echo "running after 5s"; kill $PID
+          macos/build/Snapmark.app/Contents/MacOS/Snapmark &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          sleep 5
+          if ! kill -0 "$app_pid"; then
+            echo "::error::Snapmark exited during the five-second launch smoke test"
+            exit 1
+          fi
       - name: Editor window snapshot
         run: |
           macos/build/Snapmark.app/Contents/MacOS/Snapmark --open docs/screenshot-desktop.png --snapshot macos/build/editor.png
+          test -s macos/build/editor.png
           file macos/build/editor.png
+      - name: Settings window snapshot
+        run: |
+          macos/build/Snapmark.app/Contents/MacOS/Snapmark --settings --snapshot macos/build/settings.png
+          test -s macos/build/settings.png
+          file macos/build/settings.png
+      - name: Screenshot preview window snapshot
+        run: |
+          macos/build/Snapmark.app/Contents/MacOS/Snapmark --capture-preview docs/screenshot-desktop.png --snapshot macos/build/capture-preview.png
+          test -s macos/build/capture-preview.png
+          file macos/build/capture-preview.png
       - name: Verify bundle
         run: |
-          codesign --verify --deep --strict macos/build/Snapmark.app && echo "codesign ok"
-          lipo -archs macos/build/Snapmark.app/Contents/MacOS/Snapmark
-      - uses: actions/upload-artifact@v4
+          test -s macos/build/Snapmark.zip
+          ditto -x -k macos/build/Snapmark.zip "$RUNNER_TEMP/snapmark-package"
+          app="$RUNNER_TEMP/snapmark-package/Snapmark.app"
+          plist="$app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$(cat macos/VERSION)"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$GITHUB_RUN_NUMBER"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SnapmarkSourceRevision' "$plist")" = "$(git rev-parse HEAD)"
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Contents/MacOS/Snapmark" -verify_arch arm64 x86_64
+          lipo -archs "$app/Contents/MacOS/Snapmark"
+      - uses: actions/upload-artifact@v6
         with:
           name: Snapmark-macOS
+          if-no-files-found: error
           path: |
             macos/build/Snapmark.zip
             macos/build/selftest.png
             macos/build/editor.png
+            macos/build/settings.png
+            macos/build/capture-preview.png

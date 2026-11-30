@@ -10,8 +10,11 @@ const widthInput = $("#width");
 let doc = null; // { base: HTMLCanvasElement, shapes: Shape[] }
 const past = [];
 const future = [];
+const HISTORY_LIMIT = 100;
+const BITMAP_BUDGET = 128 * 1024 * 1024;
 let tool = "arrow";
 let draft = null;
+let draftPointer = null;
 
 const toast = (msg) => {
   const t = $("#toast");
@@ -21,10 +24,32 @@ const toast = (msg) => {
   toast.timer = setTimeout(() => t.classList.remove("show"), 1800);
 };
 
+const trimHistory = () => {
+  const seen = new Set([doc.base]);
+  const bitmapBytes = (base) => base.width * base.height * 4;
+  let bytes = bitmapBytes(doc.base);
+  // An oversized current image can still undo annotations that share its bitmap.
+  const budget = Math.max(bytes, BITMAP_BUDGET);
+  let first = Math.max(0, past.length - HISTORY_LIMIT);
+  for (let i = past.length - 1; i >= first; i--) {
+    const { base } = past[i];
+    if (seen.has(base)) continue;
+    bytes += bitmapBytes(base);
+    if (bytes > budget) {
+      first = i + 1;
+      break;
+    }
+    seen.add(base);
+  }
+  past.splice(0, first);
+};
+
 const commit = (next) => {
   if (doc) past.push(doc);
   future.length = 0;
   doc = next;
+  // Undo/redo only move documents between stacks, so the retained set is unchanged.
+  trimHistory();
   render();
 };
 
@@ -38,16 +63,25 @@ const canvasFrom = (source, w, h) => {
 
 const loadBitmap = async (blob) => {
   let bmp;
+  let base;
   try {
     bmp = await createImageBitmap(blob);
+    base = canvasFrom(bmp, bmp.width, bmp.height);
   } catch {
     toast("That file isn't an image Snapmark can open");
-    return;
+    return false;
+  } finally {
+    bmp?.close();
   }
-  commit({ base: canvasFrom(bmp, bmp.width, bmp.height), shapes: [] });
-  if (past.length) toast("Opened new image. Undo brings back the previous one");
+  const replaced = Boolean(doc);
+  clearDraft();
+  commit({ base, shapes: [] });
+  if (replaced) toast(past.length
+    ? "Opened new image. Undo brings back the previous one"
+    : "Opened new image");
   $("#board").hidden = false;
   $("#empty").hidden = true;
+  return true;
 };
 
 // ---------- drawing ----------
@@ -126,7 +160,7 @@ const drawShape = (g, s, base) => {
       g.fillStyle = "rgb(0 0 0 / .45)";
       g.fillRect(0, 0, base.width, base.height);
       g.clearRect(r.x, r.y, r.w, r.h);
-      g.drawImage(cache.canvas, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h);
+      if (r.w && r.h) g.drawImage(cache.canvas, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h);
       g.setLineDash([6, 4]); g.lineWidth = 1.5; g.strokeStyle = "#fff";
       g.strokeRect(r.x, r.y, r.w, r.h);
       break;
@@ -192,8 +226,15 @@ const point = (e) => {
 
 const style = () => ({ color: colorInput.value, width: Number(widthInput.value) });
 
+const clearDraft = () => {
+  if (!draft) return;
+  const pointerId = draftPointer;
+  draft = draftPointer = null;
+  if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+};
+
 canvas.addEventListener("pointerdown", (e) => {
-  if (!doc) return;
+  if (!doc || draft || e.button !== 0) return;
   const [x, y] = point(e);
   if (tool === "text") {
     editText(e, x, y);
@@ -205,29 +246,38 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
   canvas.setPointerCapture(e.pointerId);
+  draftPointer = e.pointerId;
   draft = { type: tool, x1: x, y1: y, x2: x, y2: y, points: [[x, y]], ...style() };
 });
 
 canvas.addEventListener("pointermove", (e) => {
-  if (!draft) return;
+  if (e.pointerId !== draftPointer) return;
   const [x, y] = point(e);
   draft.x2 = x; draft.y2 = y;
   draft.points.push([x, y]);
   render();
 });
 
-canvas.addEventListener("pointerup", () => {
-  if (!draft) return;
+const cancelPointer = (e) => {
+  if (e.pointerId !== draftPointer) return;
+  clearDraft();
+  render();
+};
+canvas.addEventListener("pointercancel", cancelPointer);
+canvas.addEventListener("lostpointercapture", cancelPointer);
+
+canvas.addEventListener("pointerup", (e) => {
+  if (e.pointerId !== draftPointer) return;
   const s = draft;
-  draft = null;
+  clearDraft();
   const r = norm(s);
   const tiny = r.w < 3 && r.h < 3 && s.points.length < 3;
   if (tiny) return render();
   if (s.type === "crop") {
-    const flat = composite(doc);
+    if (!r.w || !r.h) return render();
     const base = document.createElement("canvas");
     base.width = r.w; base.height = r.h;
-    base.getContext("2d").drawImage(flat, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+    base.getContext("2d").drawImage(cache.canvas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
     return commit({ base, shapes: [] });
   }
   commit({ ...doc, shapes: [...doc.shapes, s] });
@@ -269,8 +319,8 @@ const setTool = (t) => {
 };
 document.querySelectorAll("[data-tool]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
 
-const undo = () => { if (past.length) { future.push(doc); doc = past.pop(); render(); } };
-const redo = () => { if (future.length) { past.push(doc); doc = future.pop(); render(); } };
+const undo = () => { if (past.length) { clearDraft(); future.push(doc); doc = past.pop(); render(); } };
+const redo = () => { if (future.length) { clearDraft(); past.push(doc); doc = future.pop(); render(); } };
 $("#undo").onclick = undo;
 $("#redo").onclick = redo;
 
@@ -282,16 +332,24 @@ const capture = async () => {
   toast("Choose a screen, window or tab to capture");
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-    const [track] = stream.getVideoTracks();
-    const video = document.createElement("video");
-    video.srcObject = stream;
-    video.muted = true;
-    await video.play();
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const shot = canvasFrom(video, video.videoWidth, video.videoHeight);
-    track.stop();
-    await loadBitmap(await new Promise((r) => shot.toBlob(r, "image/png")));
-    toast("Captured");
+    let video;
+    let shot;
+    try {
+      if (!stream.getVideoTracks().length) throw new Error("No video track was shared");
+      video = document.createElement("video");
+      video.srcObject = stream;
+      video.muted = true;
+      await video.play();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      if (!video.videoWidth || !video.videoHeight) throw new Error("No video frame was available");
+      shot = canvasFrom(video, video.videoWidth, video.videoHeight);
+    } finally {
+      stream.getTracks().forEach((track) => track.stop());
+      if (video) video.srcObject = null;
+    }
+    const blob = await new Promise((r) => shot.toBlob(r, "image/png"));
+    if (!blob) throw new Error("Could not encode the captured image");
+    if (await loadBitmap(blob)) toast("Captured");
   } catch (err) {
     toast(err.name === "NotAllowedError"
       ? "Capture was cancelled or blocked. Check the browser's screen recording permission"
@@ -308,12 +366,20 @@ $("#file").onchange = (e) => {
 
 const save = async () => {
   if (!doc) return;
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(await exportBlob());
-  a.download = `snapmark-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-  toast("Saved");
+  try {
+    const blob = await exportBlob();
+    if (!blob) throw new Error("Could not encode the image");
+    const a = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = `snapmark-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+    // Give the browser time to start reading the URL for the download.
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    a.click();
+    toast("Saved");
+  } catch (err) {
+    toast(`Save failed: ${err.message}`);
+  }
 };
 const copy = async () => {
   if (!doc) return;
@@ -327,9 +393,17 @@ const copy = async () => {
 $("#save").onclick = save;
 $("#copy").onclick = copy;
 
+const isEditing = (target) => target instanceof HTMLElement
+  && (target.matches("input, textarea") || target.isContentEditable);
+
 window.addEventListener("paste", (e) => {
-  const item = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"));
-  if (item) loadBitmap(item.getAsFile());
+  if (e.defaultPrevented || isEditing(e.target)) return;
+  const item = [...(e.clipboardData?.items ?? [])].find((i) => i.kind === "file" && i.type.startsWith("image/"));
+  const file = item?.getAsFile();
+  if (file) {
+    e.preventDefault();
+    loadBitmap(file);
+  }
 });
 const stage = $("#stage");
 stage.addEventListener("dragover", (e) => { e.preventDefault(); stage.classList.add("drag"); });
@@ -343,14 +417,14 @@ stage.addEventListener("drop", (e) => {
 
 const keys = { a: "arrow", r: "rect", e: "ellipse", l: "line", p: "pen", h: "highlight", t: "text", n: "step", b: "pixelate", k: "crop" };
 window.addEventListener("keydown", (e) => {
-  if (e.target.matches("input")) return;
-  if (e.key === "Escape" && draft) { draft = null; render(); return; }
+  if (isEditing(e.target)) return;
+  if (e.key === "Escape" && draft) { clearDraft(); render(); return; }
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
   if (mod && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && k === "y") { e.preventDefault(); redo(); }
   else if (mod && k === "s") { e.preventDefault(); save(); }
-  else if (mod && k === "c" && doc) { e.preventDefault(); copy(); }
+  else if (mod && k === "c" && doc && !window.getSelection()?.toString()) { e.preventDefault(); copy(); }
   else if (!mod && k === "c") capture();
   else if (!mod && k === "o") $("#file").click();
   else if (!mod && keys[k]) setTool(keys[k]);

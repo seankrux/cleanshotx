@@ -8,11 +8,13 @@ Capture a screen, window or tab, annotate it, and save or copy a PNG. Runs in an
 
 A menu bar app (`macos/`, Swift + AppKit, macOS 13+, universal arm64/x86_64).
 
-- Download `Snapmark.zip` from [Releases](https://github.com/seankrux/cleanshotx/releases/latest), unzip, and move `Snapmark.app` to Applications. It's ad-hoc signed, so the first time, right-click it and choose **Open**.
+- Download `Snapmark.zip` from [Releases](https://github.com/seankrux/cleansshotx/releases/latest), unzip it, and move `Snapmark.app` to Applications. The app is ad-hoc signed. If macOS blocks the first launch and you trust the download, open **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
 - Menu bar icon: **Capture Area** (⌥⇧⌘4), **Capture Window** (⌥⇧⌘5), **Capture Screen** (⌥⇧⌘3), **Open Image…** (⌘O).
 - The editor has the same tools as the web version, plus undo/redo, Copy, Save… and Frame.
+- Open **Settings…** from the menu bar icon to configure capture sound, the screenshot preview, automatic copy or save, the export folder, and launch at login. The annotation editor opens after a screenshot by default. Enable **Show the screenshot preview** to keep the latest capture in a small panel with Annotate, Copy, and Save actions.
 - Capture uses the system `screencapture`, so macOS asks for Screen Recording permission on first use.
 - Build locally with `macos/bundle.sh`. Run the rendering self-test with `Snapmark.app/Contents/MacOS/Snapmark --selftest`.
+- Release ZIPs use the version in `macos/VERSION`. Package each release from the matching `v<version>` tag. The app’s `Info.plist` records the build number and source revision.
 
 ![Native editor](docs/macos-editor.png)
 
