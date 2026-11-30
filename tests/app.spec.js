@@ -230,6 +230,25 @@ test("annotation history is bounded when edits share a bitmap", async ({ page })
   expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(6);
 });
 
+test("a crop exceeding the bitmap budget still supports undo and redo", async ({ page }) => {
+  expect(await page.evaluate(async () => {
+    const original = new OffscreenCanvas(7168, 4096);
+    original.getContext("2d").fillRect(0, 0, 7168, 4096);
+    return window.snapmark.loadBitmap(await original.convertToBlob());
+  })).toBe(true);
+  await page.click('[data-tool="crop"]');
+  await drag(page, [512, 512], [4608, 3584]);
+  const canvas = page.locator("#canvas");
+  const [cropWidth, cropHeight] = await canvas.evaluate((element) => [element.width, element.height]);
+  expect(cropWidth).toBeLessThan(7168);
+  expect((7168 * 4096 + cropWidth * cropHeight) * 4).toBeGreaterThan(128 * 1024 * 1024);
+  await expect(page.locator("#undo")).toBeEnabled();
+  await page.keyboard.press("Control+z");
+  await expect(canvas).toHaveJSProperty("width", 7168);
+  await page.keyboard.press("Control+Shift+z");
+  await expect(canvas).toHaveJSProperty("width", cropWidth);
+});
+
 test("a corrupt file shows an error instead of throwing", async ({ page }) => {
   await page.locator("#file").setInputFiles({ name: "bad.png", mimeType: "image/png", buffer: Buffer.from("nope") });
   await expect(page.locator("#toast")).toHaveText(/isn't an image/);
@@ -360,6 +379,19 @@ test("capture tells the user what to do while the picker is open", async ({ page
   await page.evaluate(() => { navigator.mediaDevices.getDisplayMedia = () => new Promise(() => {}); });
   await page.click("#capture");
   await expect(page.locator("#toast")).toHaveText(/Choose a screen/);
+});
+
+test("image paste opens a PNG while the stroke-width slider has focus", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await loadSample(page);
+  await page.evaluate(async () => {
+    const image = new OffscreenCanvas(320, 180);
+    image.getContext("2d").fillRect(0, 0, 320, 180);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": image.convertToBlob() })]);
+  });
+  await page.locator("#width").focus();
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#canvas")).toHaveJSProperty("width", 320);
 });
 
 for (const [failure, message] of [

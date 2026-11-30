@@ -240,9 +240,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard let out = value("--snapshot") else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            guard let view = window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(2) }
+            guard let window, let view = window.contentView else { exit(2) }
+            view.layoutSubtreeIfNeeded()
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(2) }
             view.cacheDisplay(in: view.bounds, to: rep)
-            let ok = (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))) != nil
+            guard let content = rep.cgImage else { exit(2) }
+            let bounds = CGRect(x: 0, y: 0, width: content.width, height: content.height)
+            var png: Data?
+            view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                // cacheDisplay renders the view hierarchy without the window's backing color.
+                png = Document.draw(size: bounds.size) { context in
+                    context.setFillColor(window.backgroundColor.cgColor)
+                    context.fill(bounds)
+                    Document.drawUpright(content, in: bounds, ctx: context)
+                }.pngData()
+            }
+            guard let png else { exit(3) }
+            let ok = (try? png.write(to: URL(fileURLWithPath: out))) != nil
             exit(ok ? 0 : 3)
         }
     }

@@ -52,6 +52,10 @@ jobs:
         run: |
           macos/build/Snapmark.app/Contents/MacOS/Snapmark --capture-preview docs/screenshot-desktop.png --snapshot macos/build/capture-preview.png
           test -s macos/build/capture-preview.png
+          dimensions=$(sips -g pixelWidth -g pixelHeight macos/build/capture-preview.png)
+          width=$(awk '/pixelWidth:/ {print $2}' <<< "$dimensions")
+          height=$(awk '/pixelHeight:/ {print $2}' <<< "$dimensions")
+          test "$((width * 252))" -eq "$((height * 320))"
           file macos/build/capture-preview.png
       - name: Verify bundle
         run: |

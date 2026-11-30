@@ -74,7 +74,13 @@ enum SelfTest {
         let baseBytes = base.bytesPerRow * base.height
         var bitmapHistory = EditorHistory(maxBytes: baseBytes - 1)
         bitmapHistory.record(previous: original, current: cropped)
-        check("history evicts a raster exceeding the byte budget", bitmapHistory.undo(current: cropped) == nil)
+        check("an oversized crop can be undone", bitmapHistory.undo(current: cropped)?.base === base)
+        check("an oversized crop can be redone", bitmapHistory.redo(current: original)?.base === cropped.base)
+        let smaller = cropped.cropped(to: CGRect(x: 0, y: 0, width: 40, height: 30))
+        bitmapHistory.record(previous: cropped, current: smaller)
+        check("an older oversized raster is evicted once a newer undo step is available",
+              bitmapHistory.undo(current: smaller)?.base === cropped.base
+              && bitmapHistory.undo(current: cropped) == nil)
         bitmapHistory.record(previous: original, current: doc)
         check("annotation-only history shares the active raster", bitmapHistory.undo(current: doc)?.base === base)
 

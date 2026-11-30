@@ -28,6 +28,7 @@ enum CaptureOutput {
 }
 
 final class CapturePreviewWindowController: NSWindowController, NSWindowDelegate {
+    private static let contentSize = NSSize(width: 320, height: 252)
     private let image: CGImage
     private lazy var png = image.pngData()
     private let status = NSTextField(labelWithString: "")
@@ -37,7 +38,7 @@ final class CapturePreviewWindowController: NSWindowController, NSWindowDelegate
     init(image: CGImage) {
         self.image = image
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 252),
+            contentRect: NSRect(origin: .zero, size: Self.contentSize),
             styleMask: [.titled, .closable, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -54,6 +55,8 @@ final class CapturePreviewWindowController: NSWindowController, NSWindowDelegate
         let thumbnail = NSImageView()
         thumbnail.image = NSImage(cgImage: image, size: .zero)
         thumbnail.imageScaling = .scaleProportionallyUpOrDown
+        thumbnail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        thumbnail.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         thumbnail.setAccessibilityLabel("Captured screenshot")
 
         let actions = NSStackView(views: [
@@ -65,6 +68,7 @@ final class CapturePreviewWindowController: NSWindowController, NSWindowDelegate
 
         status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.stringValue = "\(image.width) × \(image.height) px"
 
         let stack = NSStackView(views: [thumbnail, actions, status])
@@ -72,7 +76,7 @@ final class CapturePreviewWindowController: NSWindowController, NSWindowDelegate
         stack.alignment = .leading
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let content = NSView()
+        let content = NSView(frame: NSRect(origin: .zero, size: Self.contentSize))
         content.addSubview(stack)
         panel.contentView = content
         NSLayoutConstraint.activate([
@@ -84,6 +88,7 @@ final class CapturePreviewWindowController: NSWindowController, NSWindowDelegate
             thumbnail.heightAnchor.constraint(equalToConstant: 160),
             status.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor)
         ])
+        panel.setContentSize(Self.contentSize)
     }
 
     required init?(coder: NSCoder) { fatalError() }

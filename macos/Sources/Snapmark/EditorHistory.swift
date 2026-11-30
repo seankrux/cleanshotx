@@ -46,13 +46,16 @@ struct EditorHistory {
     }
 
     private mutating func trim(relativeTo current: Document) {
-        while past.count + future.count > maxSteps || bytesRetained(relativeTo: current) > maxBytes {
+        var count = past.count + future.count
+        // A single oversized step still has to be reversible.
+        while count > maxSteps || (count > 1 && bytesRetained(relativeTo: current) > maxBytes) {
             // Evict from the far end of a stack so the remaining actions stay contiguous.
             if past.count >= future.count {
                 past.removeFirst()
             } else {
                 future.removeFirst()
             }
+            count -= 1
         }
     }
 

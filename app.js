@@ -36,7 +36,8 @@ const trimHistory = () => {
     if (seen.has(base)) continue;
     bytes += bitmapBytes(base);
     if (bytes > budget) {
-      first = i + 1;
+      // Keep the last edit reversible even when it alone exceeds the bitmap budget.
+      first = Math.min(i + 1, past.length - 1);
       break;
     }
     seen.add(base);
@@ -396,8 +397,13 @@ $("#copy").onclick = copy;
 const isEditing = (target) => target instanceof HTMLElement
   && (target.matches("input, textarea") || target.isContentEditable);
 
+const acceptsTextPaste = (target) => target instanceof HTMLElement
+  && (target.isContentEditable || target.matches("textarea")
+    || (target instanceof HTMLInputElement
+      && ["text", "search", "url", "tel", "email", "password", "number"].includes(target.type)));
+
 window.addEventListener("paste", (e) => {
-  if (e.defaultPrevented || isEditing(e.target)) return;
+  if (e.defaultPrevented || acceptsTextPaste(e.target)) return;
   const item = [...(e.clipboardData?.items ?? [])].find((i) => i.kind === "file" && i.type.startsWith("image/"));
   const file = item?.getAsFile();
   if (file) {
