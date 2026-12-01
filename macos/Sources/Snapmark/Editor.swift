@@ -1,20 +1,50 @@
 import AppKit
 import UniformTypeIdentifiers
 
+enum EditorCommand {
+    case undo, redo, copy, save
+
+    init?(characters: String?, modifiers: NSEvent.ModifierFlags) {
+        switch (characters?.lowercased(), Self.shortcutModifiers(modifiers)) {
+        case ("z", .command): self = .undo
+        case ("z", [.command, .shift]): self = .redo
+        case ("c", .command): self = .copy
+        case ("s", .command): self = .save
+        default: return nil
+        }
+    }
+
+    static func shortcutModifiers(_ flags: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
+        flags.intersection([.command, .shift, .control, .option, .function])
+    }
+}
+
 /// Displays the document scaled to fit and turns mouse drags into shapes.
-final class CanvasView: NSView {
-    var doc: Document { didSet { rendered = doc.render(); needsDisplay = true } }
+final class CanvasView: NSView, NSTextFieldDelegate {
+    private struct TextEntry {
+        var shape: Shape
+        let field: NSTextField
+    }
+
+    var doc: Document {
+        didSet {
+            rendered = doc.shapes.isEmpty ? doc.base : doc.render()
+            needsDisplay = true
+        }
+    }
     /// The committed shapes rendered once per edit, so drag previews only draw the shape in progress.
     private var rendered: CGImage
     var tool: Tool = .arrow
     var color: NSColor = .systemRed
     var strokeWidth: CGFloat = 4
     var onCommit: (Document) -> Void = { _ in }
+    var onCommand: (EditorCommand) -> Void = { _ in }
     private var draft: Shape?
+    private var textEntry: TextEntry?
 
     init(doc: Document) {
         self.doc = doc
-        rendered = doc.render()
+        rendered = doc.shapes.isEmpty ? doc.base : doc.render()
         super.init(frame: .zero)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -62,24 +92,62 @@ final class CanvasView: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
-    /// Esc abandons the shape being dragged.
-    override func cancelOperation(_ sender: Any?) {
+    func cancelDraft() {
         guard draft != nil else { return }
         draft = nil
         needsDisplay = true
     }
 
+    override func resignFirstResponder() -> Bool {
+        cancelDraft()
+        return super.resignFirstResponder()
+    }
+
+    override func cancelOperation(_ sender: Any?) { cancelDraft() }
+
     override func keyDown(with e: NSEvent) {
-        if e.keyCode == 53 { cancelOperation(nil) } else { super.keyDown(with: e) }
+        if e.keyCode == 53, EditorCommand.shortcutModifiers(e.modifierFlags).isEmpty {
+            cancelOperation(nil)
+        } else {
+            super.keyDown(with: e)
+        }
+    }
+
+    override func performKeyEquivalent(with e: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: e) { return true }
+        guard let window, window.isKeyWindow, NSApp.modalWindow == nil else { return false }
+        let command = EditorCommand(characters: e.charactersIgnoringModifiers, modifiers: e.modifierFlags)
+        if let editor = window.firstResponder as? NSTextView {
+            guard textEntry?.field.currentEditor() === editor, !editor.hasMarkedText() else { return false }
+            // Accessory apps have no Edit menu to dispatch standard editing commands.
+            switch command {
+            case .undo: editor.undoManager?.undo()
+            case .redo: editor.undoManager?.redo()
+            case .copy: editor.copy(nil)
+            default:
+                guard EditorCommand.shortcutModifiers(e.modifierFlags) == .command else { return false }
+                switch e.charactersIgnoringModifiers?.lowercased() {
+                case "x": editor.cut(nil)
+                case "v": editor.paste(nil)
+                case "a": editor.selectAll(nil)
+                default: return false
+                }
+            }
+            return true
+        }
+        guard !(window.firstResponder is NSTextField), let command else { return false }
+        onCommand(command)
+        return true
     }
 
     override func mouseDown(with e: NSEvent) {
         window?.makeFirstResponder(self)
+        guard !imageRect.isEmpty else { return }
         let p = toImage(e)
         switch tool {
         case .text:
-            guard let text = Self.ask("Text") else { return }
-            commit(Shape(tool: .text, start: p, end: p, color: color, width: strokeWidth, text: text))
+            guard imageRect.contains(convert(e.locationInWindow, from: nil)) else { return }
+            beginText(at: p)
         case .step:
             let n = doc.shapes.filter { $0.tool == .step }.count + 1
             commit(Shape(tool: .step, start: p, end: p, color: color, width: strokeWidth, number: n))
@@ -92,15 +160,22 @@ final class CanvasView: NSView {
         guard draft != nil else { return }
         let p = toImage(e)
         draft!.end = p
-        draft!.points.append(p)
+        if draft!.tool == .pen || draft!.tool == .highlight {
+            draft!.points.append(p)
+        }
         needsDisplay = true
     }
 
     override func mouseUp(with e: NSEvent) {
         guard let s = draft else { return }
-        draft = nil
-        if s.rect.width < 3, s.rect.height < 3, s.points.count < 3 { needsDisplay = true; return }
-        if s.tool == .crop { onCommit(doc.cropped(to: s.rect)) } else { commit(s) }
+        cancelDraft()
+        if s.rect.width < 3, s.rect.height < 3, s.points.count < 3 { return }
+        if s.tool == .crop {
+            guard !s.rect.isEmpty else { return }
+            onCommit(doc.cropped(to: s.rect))
+        } else {
+            commit(s)
+        }
     }
 
     private func commit(_ s: Shape) {
@@ -109,24 +184,92 @@ final class CanvasView: NSView {
         onCommit(next)
     }
 
-    static func ask(_ title: String) -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Add")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty else { return nil }
-        return field.stringValue
+    private func beginText(at point: CGPoint) {
+        let field = NSTextField()
+        field.delegate = self
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBezeled = true
+        field.drawsBackground = true
+        field.placeholderString = "Annotation text"
+        field.setAccessibilityLabel("Annotation text")
+        field.textColor = color
+        field.cell?.usesSingleLineMode = true
+        textEntry = TextEntry(shape: Shape(tool: .text, start: point, end: point,
+                                          color: color, width: strokeWidth), field: field)
+        addSubview(field)
+        positionTextField()
+        if window?.makeFirstResponder(field) == true, let editor = field.currentEditor() as? NSTextView {
+            editor.allowsUndo = true
+        } else {
+            finishText("", refocus: false)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        positionTextField()
+    }
+
+    private func positionTextField() {
+        guard let entry = textEntry else { return }
+        let rect = imageRect
+        let scale = rect.width / doc.size.width
+        let field = entry.field
+        let font = NSFont.systemFont(ofSize: max(13, entry.shape.textPointSize * scale), weight: .semibold)
+        field.font = font
+        let width = min(bounds.width, max(220, font.pointSize * 6))
+        let height = min(bounds.height, max(24, field.intrinsicContentSize.height))
+        let x = rect.minX + entry.shape.start.x * scale
+        let y = rect.minY + entry.shape.start.y * scale
+        field.frame = CGRect(x: min(x, bounds.maxX - width), y: min(y, bounds.maxY - height),
+                             width: width, height: height)
+    }
+
+    func commitTextEntry() {
+        guard let field = textEntry?.field else { return }
+        finishText((field.currentEditor() as? NSTextView)?.string ?? field.stringValue, refocus: true)
+    }
+
+    private func finishText(_ text: String, refocus: Bool) {
+        guard var entry = textEntry else { return }
+        textEntry = nil
+        if refocus {
+            window?.makeFirstResponder(self)
+            entry.field.removeFromSuperview()
+        } else {
+            // Let AppKit finish releasing the shared field editor after its blur notification.
+            let field = entry.field
+            DispatchQueue.main.async { field.removeFromSuperview() }
+        }
+        entry.shape.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !entry.shape.text.isEmpty { commit(entry.shape) }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard let entry = textEntry, control === entry.field, !textView.hasMarkedText() else { return false }
+        switch selector {
+        case #selector(NSStandardKeyBindingResponding.insertNewline(_:)):
+            finishText(textView.string, refocus: true)
+        case #selector(NSResponder.cancelOperation(_:)):
+            finishText("", refocus: true)
+        default:
+            return false
+        }
+        return true
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        guard let field = textEntry?.field, (notification.object as? NSTextField) === field else { return }
+        finishText(field.stringValue, refocus: false)
     }
 }
 
 final class EditorWindowController: NSWindowController, NSWindowDelegate {
     private let canvas: CanvasView
-    private var past: [Document] = []
-    private var future: [Document] = []
+    private var history = EditorHistory()
     private let frameToggle = NSButton(checkboxWithTitle: "Frame", target: nil, action: nil)
+    private let status = NSTextField(labelWithString: "")
     var onClose: (EditorWindowController) -> Void = { _ in }
 
     init(image: CGImage) {
@@ -140,6 +283,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         canvas.onCommit = { [weak self] in self?.apply($0) }
+        canvas.onCommand = { [weak self] command in
+            switch command {
+            case .undo: self?.undo()
+            case .redo: self?.redo()
+            case .copy: self?.copyImage()
+            case .save: self?.save()
+            }
+        }
 
         let tools = NSSegmentedControl(labels: Tool.allCases.map(\.label), trackingMode: .selectOne,
                                        target: self, action: #selector(pickTool(_:)))
@@ -150,16 +301,25 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         colorWell.action = #selector(pickColor(_:))
         let slider = NSSlider(value: 4, minValue: 1, maxValue: 24, target: self, action: #selector(pickWidth(_:)))
         slider.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        frameToggle.target = self
+        frameToggle.action = #selector(clearStatus)
         let bar = NSStackView(views: [tools, colorWell, slider, frameToggle,
                                       button("Undo", #selector(undo)), button("Redo", #selector(redo)),
                                       button("Copy", #selector(copyImage)), button("Save…", #selector(save))])
         bar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
-        let root = NSStackView(views: [bar, canvas])
+        status.alignment = .center
+        status.lineBreakMode = .byTruncatingTail
+        status.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        let root = NSStackView(views: [bar, canvas, status])
         root.orientation = .vertical
+        root.alignment = .centerX
         root.spacing = 0
         canvas.translatesAutoresizingMaskIntoConstraints = false
         canvas.setContentHuggingPriority(.defaultLow, for: .vertical)
+        canvas.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+        status.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -24).isActive = true
         window.contentView = root
+        window.initialFirstResponder = canvas
         window.center()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -169,31 +329,59 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func apply(_ next: Document) {
-        past.append(canvas.doc)
-        future.removeAll()
+        history.record(previous: canvas.doc, current: next)
         canvas.doc = next
+        clearStatus()
     }
 
-    @objc private func pickTool(_ s: NSSegmentedControl) { canvas.tool = Tool.allCases[s.selectedSegment] }
+    @objc private func pickTool(_ s: NSSegmentedControl) {
+        canvas.commitTextEntry()
+        canvas.tool = Tool.allCases[s.selectedSegment]
+    }
     @objc private func pickColor(_ w: NSColorWell) { canvas.color = w.color }
     @objc private func pickWidth(_ s: NSSlider) { canvas.strokeWidth = CGFloat(s.doubleValue) }
-    @objc func undo() { if let d = past.popLast() { future.append(canvas.doc); canvas.doc = d } }
-    @objc func redo() { if let d = future.popLast() { past.append(canvas.doc); canvas.doc = d } }
+    @objc func undo() {
+        canvas.commitTextEntry()
+        canvas.cancelDraft()
+        if let doc = history.undo(current: canvas.doc) {
+            canvas.doc = doc
+            clearStatus()
+        }
+    }
+
+    @objc func redo() {
+        canvas.commitTextEntry()
+        canvas.cancelDraft()
+        if let doc = history.redo(current: canvas.doc) {
+            canvas.doc = doc
+            clearStatus()
+        }
+    }
 
     private var output: CGImage { canvas.doc.render(framed: frameToggle.state == .on) }
 
+    @objc private func clearStatus() { status.stringValue = "" }
+
     @objc func copyImage() {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        if let png = output.pngData() { pb.setData(png, forType: .png) }
+        canvas.commitTextEntry()
+        do {
+            guard let png = output.pngData() else { throw CaptureOutput.OutputError.encoding }
+            try CaptureOutput.copy(png)
+            status.textColor = .secondaryLabelColor
+            status.stringValue = "PNG copied to clipboard"
+        } catch {
+            status.textColor = .systemRed
+            status.stringValue = error.localizedDescription
+        }
     }
 
     @objc func save() {
+        canvas.commitTextEntry()
+        clearStatus()
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        panel.nameFieldStringValue = "Snapmark \(stamp).png"
-        panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        panel.nameFieldStringValue = CapturePreferences.filename()
+        panel.directoryURL = CapturePreferences.exportFolder
         guard panel.runModal() == .OK, let url = panel.url, let png = output.pngData() else { return }
         do { try png.write(to: url) } catch { NSAlert(error: error).runModal() }
     }
@@ -213,5 +401,6 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         apply(d)
     }
 
+    func windowDidResignKey(_ notification: Notification) { canvas.cancelDraft() }
     func windowWillClose(_ notification: Notification) { onClose(self) }
 }
