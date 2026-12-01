@@ -26,7 +26,12 @@ final class CanvasView: NSView, NSTextFieldDelegate {
         let field: NSTextField
     }
 
-    var doc: Document { didSet { rendered = doc.render(); needsDisplay = true } }
+    var doc: Document {
+        didSet {
+            rendered = doc.shapes.isEmpty ? doc.base : doc.render()
+            needsDisplay = true
+        }
+    }
     /// The committed shapes rendered once per edit, so drag previews only draw the shape in progress.
     private var rendered: CGImage
     var tool: Tool = .arrow
@@ -39,7 +44,7 @@ final class CanvasView: NSView, NSTextFieldDelegate {
 
     init(doc: Document) {
         self.doc = doc
-        rendered = doc.render()
+        rendered = doc.shapes.isEmpty ? doc.base : doc.render()
         super.init(frame: .zero)
     }
     required init?(coder: NSCoder) { fatalError() }
