@@ -38,25 +38,6 @@ jobs:
             echo "::error::Snapmark exited during the five-second launch smoke test"
             exit 1
           fi
-      - name: Editor window snapshot
-        run: |
-          macos/build/Snapmark.app/Contents/MacOS/Snapmark --open docs/screenshot-desktop.png --snapshot macos/build/editor.png
-          test -s macos/build/editor.png
-          file macos/build/editor.png
-      - name: Settings window snapshot
-        run: |
-          macos/build/Snapmark.app/Contents/MacOS/Snapmark --settings --snapshot macos/build/settings.png
-          test -s macos/build/settings.png
-          file macos/build/settings.png
-      - name: Screenshot preview window snapshot
-        run: |
-          macos/build/Snapmark.app/Contents/MacOS/Snapmark --capture-preview docs/screenshot-desktop.png --snapshot macos/build/capture-preview.png
-          test -s macos/build/capture-preview.png
-          dimensions=$(sips -g pixelWidth -g pixelHeight macos/build/capture-preview.png)
-          width=$(awk '/pixelWidth:/ {print $2}' <<< "$dimensions")
-          height=$(awk '/pixelHeight:/ {print $2}' <<< "$dimensions")
-          test "$((width * 252))" -eq "$((height * 320))"
-          file macos/build/capture-preview.png
       - name: Verify bundle
         run: |
           test -s macos/build/Snapmark.zip
@@ -69,6 +50,25 @@ jobs:
           codesign --verify --deep --strict "$app"
           lipo "$app/Contents/MacOS/Snapmark" -verify_arch arm64 x86_64
           lipo -archs "$app/Contents/MacOS/Snapmark"
+      - name: Editor window snapshot
+        run: |
+          open -n -W -a "$RUNNER_TEMP/snapmark-package/Snapmark.app" --args --open "$PWD/docs/screenshot-desktop.png" --snapshot "$PWD/macos/build/editor.png"
+          test -s macos/build/editor.png
+          file macos/build/editor.png
+      - name: Settings window snapshot
+        run: |
+          open -n -W -a "$RUNNER_TEMP/snapmark-package/Snapmark.app" --args --settings --snapshot "$PWD/macos/build/settings.png"
+          test -s macos/build/settings.png
+          file macos/build/settings.png
+      - name: Screenshot preview window snapshot
+        run: |
+          open -n -W -a "$RUNNER_TEMP/snapmark-package/Snapmark.app" --args --capture-preview "$PWD/docs/screenshot-desktop.png" --snapshot "$PWD/macos/build/capture-preview.png"
+          test -s macos/build/capture-preview.png
+          dimensions=$(sips -g pixelWidth -g pixelHeight macos/build/capture-preview.png)
+          width=$(awk '/pixelWidth:/ {print $2}' <<< "$dimensions")
+          height=$(awk '/pixelHeight:/ {print $2}' <<< "$dimensions")
+          test "$((width * 252))" -eq "$((height * 320))"
+          file macos/build/capture-preview.png
       - uses: actions/upload-artifact@v6
         with:
           name: Snapmark-macOS
