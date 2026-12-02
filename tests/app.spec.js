@@ -95,6 +95,38 @@ test("text tool places typed text", async ({ page }) => {
   expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(1);
 });
 
+for (const key of ["Enter", "Escape"]) {
+  test(`text editor ignores ${key} during IME composition`, async ({ page, context, browserName }) => {
+    test.skip(browserName !== "chromium", "Uses the Chromium IME protocol");
+    await loadSample(page);
+    await page.click('[data-tool="text"]');
+    await drag(page, [30, 30], [30, 30]);
+    const input = page.locator("#text-entry");
+    await expect(input).toBeFocused();
+
+    if (key === "Escape") await page.keyboard.insertText("Keep ");
+    const ime = await context.newCDPSession(page);
+    await ime.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 });
+    await page.keyboard.press(key);
+    await expect(input).toBeFocused();
+    expect(await page.evaluate(() => window.snapmark.doc.shapes)).toEqual([]);
+
+    if (key === "Enter") {
+      await ime.send("Input.insertText", { text: "日本" });
+      await expect(input).toHaveValue("日本");
+      await page.keyboard.press("Enter");
+      const shape = await page.evaluate(() => window.snapmark.doc.shapes[0]);
+      expect(shape).toMatchObject({ type: "text", text: "日本" });
+    } else {
+      await ime.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+      await expect(input).toHaveValue("Keep ");
+      await page.keyboard.press("Escape");
+      expect(await page.evaluate(() => window.snapmark.doc.shapes)).toEqual([]);
+    }
+    await expect(input).toHaveCount(0);
+  });
+}
+
 test("pixelate removes detail from the region", async ({ page }) => {
   await loadSample(page);
   const before = await exported(page, [[250, 50], [252, 50]]);
