@@ -235,3 +235,21 @@ test("capture tells the user what to do while the picker is open", async ({ page
   await page.click("#capture");
   await expect(page.locator("#toast")).toHaveText(/Choose a screen/);
 });
+
+for (const [axis, end] of [
+  ["horizontal", [250, 50]],
+  ["vertical", [50, 150]],
+]) {
+  test(`a ${axis} crop drag leaves the image unchanged`, async ({ page }) => {
+    await loadSample(page);
+    await page.click('[data-tool="crop"]');
+    await drag(page, [50, 50], end);
+    const size = await page.evaluate(() => {
+      const { width, height } = window.snapmark.doc.base;
+      return [width, height];
+    });
+    expect(size).toEqual([400, 300]);
+    await expect(page.locator("#undo")).toBeDisabled();
+    expect(await exported(page)).toMatchObject({ w: 400, h: 300 });
+  });
+}
