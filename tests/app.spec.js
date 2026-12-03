@@ -127,6 +127,34 @@ test("save downloads a PNG", async ({ page }) => {
   expect(dl.suggestedFilename()).toMatch(/^snapmark-.*\.png$/);
 });
 
+test("reports a PNG encoding failure and lets the user save again", async ({ page }) => {
+  await loadSample(page);
+  await page.click('[data-tool="rect"]');
+  await drag(page, [20, 20], [150, 120]);
+  const points = [[20, 60], [220, 60]];
+  const before = await exported(page, points);
+  const downloads = [];
+  page.on("download", (download) => downloads.push(download));
+  await page.evaluate(() => {
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (callback) {
+      HTMLCanvasElement.prototype.toBlob = toBlob;
+      queueMicrotask(() => callback(null));
+    };
+  });
+
+  await page.click("#save");
+  await expect(page.locator("#toast")).toHaveText("Save failed: Could not encode the image as a PNG");
+  expect(downloads).toHaveLength(0);
+  await expect(page.locator("#save")).toBeEnabled();
+  await expect(page.locator("#undo")).toBeEnabled();
+  expect(await exported(page, points)).toEqual(before);
+
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#save")]);
+  expect(download.suggestedFilename()).toMatch(/^snapmark-.*\.png$/);
+  expect(await download.failure()).toBeNull();
+});
+
 test("keyboard shortcuts switch tools", async ({ page }) => {
   await page.keyboard.press("b");
   await expect(page.locator('[data-tool="pixelate"]')).toHaveAttribute("aria-pressed", "true");

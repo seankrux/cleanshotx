@@ -308,12 +308,18 @@ $("#file").onchange = (e) => {
 
 const save = async () => {
   if (!doc) return;
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(await exportBlob());
-  a.download = `snapmark-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-  toast("Saved");
+  try {
+    const png = await exportBlob();
+    if (!png) throw new Error("Could not encode the image as a PNG");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(png);
+    a.download = `snapmark-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast("Saved");
+  } catch (err) {
+    toast(`Save failed: ${err.message}`);
+  }
 };
 const copy = async () => {
   if (!doc) return;
