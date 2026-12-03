@@ -235,3 +235,27 @@ test("capture tells the user what to do while the picker is open", async ({ page
   await page.click("#capture");
   await expect(page.locator("#toast")).toHaveText(/Choose a screen/);
 });
+
+test("capture releases the stream when video playback fails", async ({ page }) => {
+  await loadSample(page);
+  const result = await page.evaluate(async () => {
+    const source = document.createElement("canvas");
+    const stream = source.captureStream();
+    const [track] = stream.getVideoTracks();
+    const previous = window.snapmark.doc;
+    const getDisplayMedia = navigator.mediaDevices.getDisplayMedia;
+    const play = HTMLMediaElement.prototype.play;
+    navigator.mediaDevices.getDisplayMedia = async () => stream;
+    HTMLMediaElement.prototype.play = async () => { throw new Error("frame startup failed"); };
+    try {
+      await document.querySelector("#capture").onclick();
+      return { state: track.readyState, documentPreserved: window.snapmark.doc === previous };
+    } finally {
+      track.stop();
+      navigator.mediaDevices.getDisplayMedia = getDisplayMedia;
+      HTMLMediaElement.prototype.play = play;
+    }
+  });
+  await expect(page.locator("#toast")).toHaveText("Capture failed: frame startup failed");
+  expect(result).toEqual({ state: "ended", documentPreserved: true });
+});
