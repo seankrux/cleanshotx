@@ -11,7 +11,7 @@ let doc = null; // { base: HTMLCanvasElement, shapes: Shape[] }
 const past = [];
 const future = [];
 let tool = "arrow";
-let draft = null;
+let draft = null; // { pointerId, shape }
 
 const toast = (msg) => {
   const t = $("#toast");
@@ -156,7 +156,7 @@ const render = () => {
   }
   // The shape being drawn lives on its own layer, so a pointer move never repaints the whole image.
   octx.clearRect(0, 0, overlay.width, overlay.height);
-  if (draft) drawShape(octx, draft, doc.base);
+  if (draft) drawShape(octx, draft.shape, doc.base);
 };
 
 const framed = (src) => {
@@ -193,7 +193,7 @@ const point = (e) => {
 const style = () => ({ color: colorInput.value, width: Number(widthInput.value) });
 
 canvas.addEventListener("pointerdown", (e) => {
-  if (!doc) return;
+  if (!doc || draft) return;
   const [x, y] = point(e);
   if (tool === "text") {
     editText(e, x, y);
@@ -205,20 +205,22 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
   canvas.setPointerCapture(e.pointerId);
-  draft = { type: tool, x1: x, y1: y, x2: x, y2: y, points: [[x, y]], ...style() };
+  const shape = { type: tool, x1: x, y1: y, x2: x, y2: y, points: [[x, y]], ...style() };
+  draft = { pointerId: e.pointerId, shape };
 });
 
 canvas.addEventListener("pointermove", (e) => {
-  if (!draft) return;
+  if (draft?.pointerId !== e.pointerId) return;
   const [x, y] = point(e);
-  draft.x2 = x; draft.y2 = y;
-  draft.points.push([x, y]);
+  const { shape } = draft;
+  shape.x2 = x; shape.y2 = y;
+  shape.points.push([x, y]);
   render();
 });
 
-canvas.addEventListener("pointerup", () => {
-  if (!draft) return;
-  const s = draft;
+canvas.addEventListener("pointerup", (e) => {
+  if (draft?.pointerId !== e.pointerId) return;
+  const { shape: s } = draft;
   draft = null;
   const r = norm(s);
   const tiny = r.w < 3 && r.h < 3 && s.points.length < 3;
@@ -232,6 +234,14 @@ canvas.addEventListener("pointerup", () => {
   }
   commit({ ...doc, shapes: [...doc.shapes, s] });
 });
+
+const cancelPointerDraft = (e) => {
+  if (draft?.pointerId !== e.pointerId) return;
+  draft = null;
+  render();
+};
+canvas.addEventListener("pointercancel", cancelPointerDraft);
+canvas.addEventListener("lostpointercapture", cancelPointerDraft);
 
 // Inline text entry over the canvas: Enter places the text, Esc or an empty field cancels.
 const editText = (e, x, y) => {
