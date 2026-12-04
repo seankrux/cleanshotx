@@ -235,3 +235,39 @@ test("capture tells the user what to do while the picker is open", async ({ page
   await page.click("#capture");
   await expect(page.locator("#toast")).toHaveText(/Choose a screen/);
 });
+
+test("pasting an image into an annotation field does not replace the document", async ({ page }) => {
+  await loadSample(page);
+  await page.click('[data-tool="text"]');
+  await page.locator("#canvas").click({ position: { x: 30, y: 30 } });
+
+  const annotation = page.getByRole("textbox", { name: "Annotation text" });
+  await expect(annotation).toBeFocused();
+  await annotation.fill("Keep this note");
+  await page.evaluate(() => {
+    const original = window.createImageBitmap.bind(window);
+    window.pasteDecodes = 0;
+    window.createImageBitmap = (...args) => {
+      window.pasteDecodes += 1;
+      return original(...args);
+    };
+  });
+  const paste = (target) => target.evaluate(async (element) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 40;
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    const data = new DataTransfer();
+    data.items.add(new File([blob], "fixture.png", { type: "image/png" }));
+    return element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+  });
+
+  expect(await paste(annotation)).toBe(true);
+  expect(await page.evaluate(() => window.pasteDecodes), "An annotation paste must not start an image decode").toBe(0);
+  await expect(annotation).toHaveValue("Keep this note");
+  await annotation.press("Enter");
+  expect(await page.evaluate(() => window.snapmark.doc.shapes.at(-1)?.text)).toBe("Keep this note");
+
+  await paste(page.locator("body"));
+  await expect.poll(() => page.evaluate(() => window.snapmark.doc.base.width)).toBe(64);
+});

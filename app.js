@@ -254,6 +254,7 @@ const editText = (e, x, y) => {
     input.remove();
     if (keep && text) commit({ ...doc, shapes: [...doc.shapes, { type: "text", x1: x, y1: y, text, ...st }] });
   };
+  input.addEventListener("paste", (event) => event.stopPropagation());
   input.addEventListener("keydown", (k) => {
     k.stopPropagation();
     if (k.key === "Enter") finish(true);
