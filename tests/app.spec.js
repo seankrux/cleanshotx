@@ -79,6 +79,24 @@ test("arrow, ellipse, pen, highlight, line and step tools add shapes", async ({ 
   expect(shapes).toEqual(["arrow", "ellipse", "pen", "highlight", "line", 1, 2]);
 });
 
+test("secondary clicks leave Step and Text annotations untouched", async ({ page }) => {
+  await loadSample(page);
+  const canvas = page.locator("#canvas");
+  await canvas.evaluate((element) => element.addEventListener("contextmenu", (e) => e.preventDefault()));
+
+  await page.click('[data-tool="step"]');
+  await canvas.click({ button: "right", position: { x: 30, y: 30 } });
+  expect(await page.evaluate(() => window.snapmark.doc.shapes)).toHaveLength(0);
+  await canvas.click({ position: { x: 30, y: 30 } });
+  expect(await page.evaluate(() => window.snapmark.doc.shapes)).toHaveLength(1);
+
+  await page.click('[data-tool="text"]');
+  await canvas.click({ button: "right", position: { x: 50, y: 50 } });
+  await expect(page.locator("#text-entry")).toHaveCount(0);
+  await canvas.click({ position: { x: 50, y: 50 } });
+  await expect(page.locator("#text-entry")).toBeFocused();
+});
+
 test("text tool places typed text", async ({ page }) => {
   await loadSample(page);
   await page.click('[data-tool="text"]');
