@@ -343,7 +343,7 @@ stage.addEventListener("drop", (e) => {
 
 const keys = { a: "arrow", r: "rect", e: "ellipse", l: "line", p: "pen", h: "highlight", t: "text", n: "step", b: "pixelate", k: "crop" };
 window.addEventListener("keydown", (e) => {
-  if (e.target.matches("input")) return;
+  if (e.altKey || e.isComposing || e.target.matches("input")) return;
   if (e.key === "Escape" && draft) { draft = null; render(); return; }
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
