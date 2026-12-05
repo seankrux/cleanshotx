@@ -230,6 +230,32 @@ test("copy puts the annotated PNG on the clipboard", async ({ page, context }) =
   expect(size).toEqual([400, 300]);
 });
 
+test("prevents overlapping capture requests and allows a retry", async ({ page }) => {
+  await page.evaluate(() => {
+    const pending = [];
+    navigator.mediaDevices.getDisplayMedia = () => new Promise((resolve, reject) => {
+      pending.push(reject);
+    });
+    window.captureFixture = {
+      calls: () => pending.length,
+      cancel: () => pending.at(-1)(new DOMException("Cancelled", "NotAllowedError")),
+    };
+  });
+
+  const button = page.locator("#capture");
+  await page.keyboard.press("c");
+  await page.keyboard.press("c");
+  expect(await page.evaluate(() => window.captureFixture.calls())).toBe(1);
+  await expect(button).toBeDisabled();
+
+  await page.evaluate(() => window.captureFixture.cancel());
+  await expect(button).toBeEnabled();
+  await page.keyboard.press("c");
+  expect(await page.evaluate(() => window.captureFixture.calls())).toBe(2);
+  await page.evaluate(() => window.captureFixture.cancel());
+  await expect(button).toBeEnabled();
+});
+
 test("capture tells the user what to do while the picker is open", async ({ page }) => {
   await page.evaluate(() => { navigator.mediaDevices.getDisplayMedia = () => new Promise(() => {}); });
   await page.click("#capture");

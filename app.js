@@ -274,11 +274,14 @@ const redo = () => { if (future.length) { past.push(doc); doc = future.pop(); re
 $("#undo").onclick = undo;
 $("#redo").onclick = redo;
 
+const captureButton = $("#capture");
 const capture = async () => {
+  if (captureButton.disabled) return;
   if (!navigator.mediaDevices?.getDisplayMedia) {
     toast("This browser can't capture the screen. Open or paste an image instead");
     return;
   }
+  captureButton.disabled = true;
   toast("Choose a screen, window or tab to capture");
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
@@ -296,9 +299,11 @@ const capture = async () => {
     toast(err.name === "NotAllowedError"
       ? "Capture was cancelled or blocked. Check the browser's screen recording permission"
       : `Capture failed: ${err.message}`);
+  } finally {
+    captureButton.disabled = false;
   }
 };
-$("#capture").onclick = capture;
+captureButton.onclick = capture;
 
 $("#open").onclick = () => $("#file").click();
 $("#file").onchange = (e) => {
