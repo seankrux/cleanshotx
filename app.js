@@ -282,14 +282,17 @@ const capture = async () => {
   toast("Choose a screen, window or tab to capture");
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-    const [track] = stream.getVideoTracks();
-    const video = document.createElement("video");
-    video.srcObject = stream;
-    video.muted = true;
-    await video.play();
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const shot = canvasFrom(video, video.videoWidth, video.videoHeight);
-    track.stop();
+    let shot;
+    try {
+      const video = document.createElement("video");
+      video.srcObject = stream;
+      video.muted = true;
+      await video.play();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      shot = canvasFrom(video, video.videoWidth, video.videoHeight);
+    } finally {
+      stream.getTracks().forEach((track) => track.stop());
+    }
     await loadBitmap(await new Promise((r) => shot.toBlob(r, "image/png")));
     toast("Captured");
   } catch (err) {
