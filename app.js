@@ -44,7 +44,13 @@ const loadBitmap = async (blob) => {
     toast("That file isn't an image Snapmark can open");
     return;
   }
-  commit({ base: canvasFrom(bmp, bmp.width, bmp.height), shapes: [] });
+  let base;
+  try {
+    base = canvasFrom(bmp, bmp.width, bmp.height);
+  } finally {
+    bmp.close();
+  }
+  commit({ base, shapes: [] });
   if (past.length) toast("Opened new image. Undo brings back the previous one");
   $("#board").hidden = false;
   $("#empty").hidden = true;
