@@ -235,3 +235,22 @@ test("capture tells the user what to do while the picker is open", async ({ page
   await page.click("#capture");
   await expect(page.locator("#toast")).toHaveText(/Choose a screen/);
 });
+
+test("composing Enter and Escape keep the annotation editor open", async ({ page }) => {
+  await page.goto("/");
+  await loadSample(page);
+  await page.locator('[data-tool="text"]').click();
+  await page.locator("#canvas").click({ position: { x: 30, y: 40 } });
+  const entry = page.getByRole("textbox", { name: "Annotation text" });
+  await entry.fill("東京");
+
+  for (const key of ["Enter", "Escape"]) {
+    await entry.dispatchEvent("keydown", { key, isComposing: true, bubbles: true });
+    await expect(entry).toBeVisible();
+    expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(0);
+  }
+
+  await entry.press("Enter");
+  await expect(entry).toHaveCount(0);
+  expect(await page.evaluate(() => window.snapmark.doc.shapes[0].text)).toBe("東京");
+});
