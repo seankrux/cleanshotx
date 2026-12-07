@@ -328,6 +328,7 @@ $("#save").onclick = save;
 $("#copy").onclick = copy;
 
 window.addEventListener("paste", (e) => {
+  if (!e.clipboardData || (e.target instanceof HTMLInputElement && e.target.type === "text")) return;
   const item = [...e.clipboardData.items].find((i) => i.type.startsWith("image/"));
   if (item) loadBitmap(item.getAsFile());
 });
