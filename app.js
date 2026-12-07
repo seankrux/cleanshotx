@@ -256,6 +256,7 @@ const editText = (e, x, y) => {
   };
   input.addEventListener("keydown", (k) => {
     k.stopPropagation();
+    if (k.isComposing) return;
     if (k.key === "Enter") finish(true);
     if (k.key === "Escape") finish(false);
   });
