@@ -95,6 +95,47 @@ test("text tool places typed text", async ({ page }) => {
   expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(1);
 });
 
+test("mixed clipboard paste leaves the annotation editor alone and opens an image on the page", async ({ page }) => {
+  await loadSample(page);
+  await page.click('[data-tool="text"]');
+  await drag(page, [30, 30], [30, 30]);
+  await expect(page.locator("#text-entry")).toBeFocused();
+
+  const result = await page.evaluate(async () => {
+    const image = document.createElement("canvas");
+    image.width = 12; image.height = 8;
+    const png = await new Promise((resolve) => image.toBlob(resolve));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([png], "paste.png", { type: "image/png" }));
+    clipboardData.setData("text/plain", "Pasted annotation");
+    const pasteInto = (target) => target.dispatchEvent(new ClipboardEvent("paste", {
+      bubbles: true, cancelable: true, clipboardData,
+    }));
+
+    const original = window.snapmark.doc;
+    const input = document.querySelector("#text-entry");
+    // Observe the real decode so an unwanted asynchronous import cannot race the assertion.
+    const createImageBitmap = window.createImageBitmap;
+    let imageDecode;
+    window.createImageBitmap = (...args) => { imageDecode = createImageBitmap(...args); return imageDecode; };
+    let annotationPasteAllowed;
+    try {
+      annotationPasteAllowed = pasteInto(input);
+      await imageDecode;
+    } finally {
+      window.createImageBitmap = createImageBitmap;
+    }
+    const keptOriginal = window.snapmark.doc === original;
+    input.blur();
+    pasteInto(document.body);
+    return { annotationPasteAllowed, keptOriginal };
+  });
+
+  expect(result).toEqual({ annotationPasteAllowed: true, keptOriginal: true });
+  await expect.poll(() => exported(page)).toMatchObject({ w: 12, h: 8 });
+  await page.evaluate(() => window.dispatchEvent(new ClipboardEvent("paste")));
+});
+
 test("pixelate removes detail from the region", async ({ page }) => {
   await loadSample(page);
   const before = await exported(page, [[250, 50], [252, 50]]);
