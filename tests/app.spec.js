@@ -34,6 +34,18 @@ const drag = async (page, [x1, y1], [x2, y2]) => {
   await page.mouse.up();
 };
 
+const deferFileDecodes = async (page) => {
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap.bind(window);
+    const pending = new Map();
+    window.createImageBitmap = (file) => new Promise((resolve, reject) => {
+      pending.set(file.name, () => decode(file).then(resolve, reject));
+    });
+    window.finishDecode = (name) => pending.get(name)();
+  });
+  return (name) => page.evaluate((name) => window.finishDecode(name), name);
+};
+
 test.beforeEach(async ({ page }) => {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -46,9 +58,19 @@ test("screen capture produces an editable image", async ({ page }) => {
   await expect(page.locator("#empty")).toBeVisible();
   await page.click("#capture");
   await expect(page.locator("#canvas")).toBeVisible();
+  await expect(page.locator("#toast")).toHaveText("Captured");
   const { w, h } = await exported(page);
   expect(w).toBeGreaterThan(0);
   expect(h).toBeGreaterThan(0);
+});
+
+test("capture reports a decode failure without announcing success", async ({ page }) => {
+  await page.evaluate(() => {
+    window.createImageBitmap = async () => { throw new Error("Invalid image"); };
+  });
+  await page.click("#capture");
+  await expect(page.locator("#toast")).toHaveText("That file isn't an image Snapmark can open");
+  await expect(page.locator("#empty")).toBeVisible();
 });
 
 test("rectangle draws in the chosen color, undo and redo work", async ({ page }) => {
@@ -238,6 +260,57 @@ test("opening a new image keeps the previous one recoverable with undo", async (
   expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(0);
   await page.click("#undo");
   expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(1);
+});
+
+test("a slower image selection cannot replace the latest selection", async ({ page }) => {
+  await loadSample(page);
+  const finishDecode = await deferFileDecodes(page);
+
+  const openImage = async (name, width) => {
+    const data = await page.evaluate((width) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = 40;
+      return canvas.toDataURL("image/png").split(",")[1];
+    }, width);
+    await page.locator("#file").setInputFiles({ name, mimeType: "image/png", buffer: Buffer.from(data, "base64") });
+  };
+  await openImage("first.png", 120);
+  await openImage("second.png", 240);
+
+  const visibleWidth = () => page.locator("#canvas").evaluate((canvas) => canvas.width);
+  await finishDecode("second.png");
+  const afterSecond = await visibleWidth();
+  await finishDecode("first.png");
+  const afterFirst = await visibleWidth();
+  await page.click("#undo");
+  const afterUndo = await visibleWidth();
+  await page.click("#redo");
+  const afterRedo = await visibleWidth();
+
+  expect({ afterSecond, afterFirst, afterUndo, afterRedo }).toEqual({
+    afterSecond: 240, afterFirst: 240, afterUndo: 400, afterRedo: 240,
+  });
+});
+
+test("only the latest image selection can report a decode error", async ({ page }) => {
+  await loadSample(page);
+  const finishDecode = await deferFileDecodes(page);
+  const openInvalidImage = (name) => page.locator("#file").setInputFiles({
+    name, mimeType: "image/png", buffer: Buffer.from("invalid image"),
+  });
+  await openInvalidImage("first.png");
+  await openInvalidImage("second.png");
+
+  const toast = page.locator("#toast");
+  await finishDecode("first.png");
+  const afterFirst = await toast.textContent();
+  await finishDecode("second.png");
+
+  expect(afterFirst).toBe("");
+  await expect(toast).toHaveText("That file isn't an image Snapmark can open");
+  await expect(page.locator("#canvas")).toHaveJSProperty("width", 400);
+  await expect(page.locator("#undo")).toBeDisabled();
 });
 
 test("a corrupt file shows an error instead of throwing", async ({ page }) => {

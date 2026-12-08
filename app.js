@@ -36,18 +36,26 @@ const canvasFrom = (source, w, h) => {
   return c;
 };
 
+let latestImageRequest = 0;
 const loadBitmap = async (blob) => {
+  const request = ++latestImageRequest;
   let bmp;
+  let base;
   try {
     bmp = await createImageBitmap(blob);
+    if (request !== latestImageRequest) return false;
+    base = canvasFrom(bmp, bmp.width, bmp.height);
   } catch {
-    toast("That file isn't an image Snapmark can open");
-    return;
+    if (request === latestImageRequest) toast("That file isn't an image Snapmark can open");
+    return false;
+  } finally {
+    bmp?.close();
   }
-  commit({ base: canvasFrom(bmp, bmp.width, bmp.height), shapes: [] });
+  commit({ base, shapes: [] });
   if (past.length) toast("Opened new image. Undo brings back the previous one");
   $("#board").hidden = false;
   $("#empty").hidden = true;
+  return true;
 };
 
 // ---------- drawing ----------
@@ -292,8 +300,8 @@ const capture = async () => {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const shot = canvasFrom(video, video.videoWidth, video.videoHeight);
     track.stop();
-    await loadBitmap(await new Promise((r) => shot.toBlob(r, "image/png")));
-    toast("Captured");
+    const blob = await new Promise((r) => shot.toBlob(r, "image/png"));
+    if (await loadBitmap(blob)) toast("Captured");
   } catch (err) {
     toast(err.name === "NotAllowedError"
       ? "Capture was cancelled or blocked. Check the browser's screen recording permission"
