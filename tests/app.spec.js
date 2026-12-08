@@ -164,6 +164,50 @@ test("keyboard shortcuts switch tools", async ({ page }) => {
   await expect(page.locator('[data-tool="pixelate"]')).toHaveAttribute("aria-pressed", "true");
 });
 
+for (const [name, selector, nativeKey] of [
+  ["Frame", "#frame", "Space"],
+  ["Stroke width", "#width", "ArrowRight"],
+]) {
+  test(`document shortcuts work while ${name} has focus`, async ({ page }) => {
+    await loadSample(page);
+    await page.click('[data-tool="rect"]');
+    await drag(page, [20, 20], [150, 120]);
+
+    const control = page.locator(selector);
+    await control.focus();
+    await page.keyboard.press(nativeKey);
+    if (selector === "#frame") await expect(control).toBeChecked();
+    else await expect(control).toHaveValue("5");
+
+    const shapeCount = () => page.evaluate(() => window.snapmark.doc.shapes.length);
+    for (const modifier of ["Control", "Meta"]) {
+      await page.keyboard.press(`${modifier}+z`);
+      expect(await shapeCount()).toBe(0);
+      await page.keyboard.press(`${modifier}+Shift+z`);
+      expect(await shapeCount()).toBe(1);
+    }
+
+    const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
+    expect(download.suggestedFilename()).toMatch(/^snapmark-.*\.png$/);
+    await expect(control).toBeFocused();
+  });
+}
+
+test("undo in annotation text leaves the drawing intact", async ({ page }) => {
+  await loadSample(page);
+  await page.click('[data-tool="rect"]');
+  await drag(page, [20, 20], [150, 120]);
+  await page.click('[data-tool="text"]');
+  await drag(page, [30, 30], [30, 30]);
+
+  const entry = page.locator("#text-entry");
+  await expect(entry).toBeFocused();
+  await page.keyboard.type("Draft annotation");
+  await page.keyboard.press("Control+z");
+  await expect(entry).toHaveValue("");
+  expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(1);
+});
+
 test("installable: manifest loads and service worker activates for offline use", async ({ page, context }) => {
   const m = await (await page.request.get("/manifest.webmanifest")).json();
   expect(m).toMatchObject({ name: "Snapmark", display: "standalone" });

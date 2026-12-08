@@ -344,9 +344,12 @@ stage.addEventListener("drop", (e) => {
 
 const keys = { a: "arrow", r: "rect", e: "ellipse", l: "line", p: "pen", h: "highlight", t: "text", n: "step", b: "pixelate", k: "crop" };
 window.addEventListener("keydown", (e) => {
-  if (e.target.matches("input")) return;
-  if (e.key === "Escape" && draft) { draft = null; render(); return; }
   const mod = e.ctrlKey || e.metaKey;
+  if (e.target.matches("input")) {
+    const toolbarControl = e.target.matches('input[type="checkbox"], input[type="range"]');
+    if (!mod || !toolbarControl) return;
+  }
+  if (e.key === "Escape" && draft) { draft = null; render(); return; }
   const k = e.key.toLowerCase();
   if (mod && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && k === "y") { e.preventDefault(); redo(); }
