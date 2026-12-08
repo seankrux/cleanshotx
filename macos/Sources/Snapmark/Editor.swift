@@ -16,6 +16,7 @@ final class CanvasView: NSView {
         self.doc = doc
         rendered = doc.render()
         super.init(frame: .zero)
+        setAccessibilityLabel("Annotation Canvas")
     }
     required init?(coder: NSCoder) { fatalError() }
 
