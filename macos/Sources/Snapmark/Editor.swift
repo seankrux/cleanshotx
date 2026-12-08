@@ -145,15 +145,22 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let tools = NSSegmentedControl(labels: Tool.allCases.map(\.label), trackingMode: .selectOne,
                                        target: self, action: #selector(pickTool(_:)))
         tools.selectedSegment = 0
+        tools.setAccessibilityLabel("Annotation Tools")
         let colorWell = NSColorWell()
         colorWell.color = canvas.color
         colorWell.target = self
         colorWell.action = #selector(pickColor(_:))
+        colorWell.setAccessibilityLabel("Stroke Color")
         let slider = NSSlider(value: 4, minValue: 1, maxValue: 24, target: self, action: #selector(pickWidth(_:)))
         slider.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        slider.setAccessibilityLabel("Stroke Width")
+        frameToggle.state = UserDefaults.standard.bool(forKey: SettingsWindowController.frameByDefaultKey) ? .on : .off
+        frameToggle.setAccessibilityLabel("Include gradient frame")
         let bar = NSStackView(views: [tools, colorWell, slider, frameToggle,
-                                      button("Undo", #selector(undo)), button("Redo", #selector(redo)),
-                                      button("Copy", #selector(copyImage)), button("Save…", #selector(save))])
+                                      button("Undo", #selector(undo), "z"),
+                                      button("Redo", #selector(redo), "Z"),
+                                      button("Copy", #selector(copyImage), "c"),
+                                      button("Save…", #selector(save), "s")])
         bar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         let root = NSStackView(views: [bar, canvas])
         root.orientation = .vertical
@@ -165,8 +172,13 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private func button(_ title: String, _ action: Selector) -> NSButton {
-        NSButton(title: title, target: self, action: action)
+    private func button(_ title: String, _ action: Selector, _ key: String = "") -> NSButton {
+        let btn = NSButton(title: title, target: self, action: action)
+        if !key.isEmpty {
+            btn.keyEquivalent = key
+            btn.keyEquivalentModifierMask = key == key.uppercased() ? [.command, .shift] : [.command]
+        }
+        return btn
     }
 
     private func apply(_ next: Document) {
