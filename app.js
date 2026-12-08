@@ -224,6 +224,7 @@ canvas.addEventListener("pointerup", () => {
   const tiny = r.w < 3 && r.h < 3 && s.points.length < 3;
   if (tiny) return render();
   if (s.type === "crop") {
+    if (r.w === 0 || r.h === 0) return render();
     const flat = composite(doc);
     const base = document.createElement("canvas");
     base.width = r.w; base.height = r.h;
