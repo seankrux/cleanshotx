@@ -159,6 +159,18 @@ test("pixelate removes detail from the region", async ({ page }) => {
   expect(after.px[0]).toEqual(after.px[1]);
 });
 
+test("zero-area crops preserve the image and undo history", async ({ page }) => {
+  await loadSample(page);
+  await page.click('[data-tool="crop"]');
+  for (const end of [[200, 45], [45, 200]]) {
+    await drag(page, [45, 45], end);
+    await expect(page.locator("#canvas"), "A zero-area crop must preserve the canvas dimensions").toHaveJSProperty("width", 400);
+    await expect(page.locator("#canvas"), "A zero-area crop must preserve the canvas dimensions").toHaveJSProperty("height", 300);
+  }
+  await expect(page.locator("#undo")).toBeDisabled();
+  expect(await exported(page)).toMatchObject({ w: 400, h: 300 });
+});
+
 test("crop shrinks the image and is undoable", async ({ page }) => {
   await loadSample(page);
   await page.click('[data-tool="crop"]');
