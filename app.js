@@ -224,6 +224,12 @@ canvas.addEventListener("pointermove", (e) => {
   render();
 });
 
+canvas.addEventListener("pointercancel", () => {
+  if (!draft) return;
+  draft = null;
+  render();
+});
+
 canvas.addEventListener("pointerup", () => {
   if (!draft) return;
   const s = draft;
