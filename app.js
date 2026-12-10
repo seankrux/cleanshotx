@@ -342,7 +342,10 @@ window.addEventListener("paste", (e) => {
   if (item) loadBitmap(item.getAsFile());
 });
 const stage = $("#stage");
-stage.addEventListener("dragover", (e) => { e.preventDefault(); stage.classList.add("drag"); });
+stage.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  stage.classList.toggle("drag", Array.from(e.dataTransfer?.types ?? []).includes("Files"));
+});
 stage.addEventListener("dragleave", () => stage.classList.remove("drag"));
 stage.addEventListener("drop", (e) => {
   e.preventDefault();
