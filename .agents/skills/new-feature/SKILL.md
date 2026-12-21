@@ -27,7 +27,7 @@ reuse another agent's worktree or branch.
 1. **Sync and identify the default branch**:
 
    ```bash
-   git fetch origin
+   git fetch --prune origin
    git remote set-head origin --auto
    ```
 
@@ -91,7 +91,7 @@ reuse another agent's worktree or branch.
   the local task branch has no unpublished commits:
 
   ```bash
-  git fetch origin
+  git fetch --prune origin
   git merge-base --is-ancestor <branch-prefix>/<task-name> \
     origin/<branch-prefix>/<task-name>
   ```
