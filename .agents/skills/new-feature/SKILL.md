@@ -15,8 +15,10 @@ worktree or branch.
   `.claude/worktrees/<name>`). **Skip steps 3–4 below** (no manual
   `git worktree add` / `remove`), and keep the harness-assigned branch name.
   Steps 1–2 and 5 still apply.
-- **Cursor-managed worktrees** (branches named `worktree-*`): same idea —
-  keep the assigned branch and worktree, apply steps 2 and 5.
+- **Cursor-managed checkouts** (branches named `worktree-*`, or Cursor Cloud
+  branches such as `seankrux/<task>-<suffix>`): keep the platform-assigned
+  branch and worktree. Skip steps 3–4. Apply steps 2 and 5 in that checkout
+  (do not create a second worktree or branch).
 - Any other harness: follow all steps.
 
 ## Steps
@@ -45,16 +47,18 @@ worktree or branch.
    consistent branch prefix (e.g. `agent/`). Follow the repo's conventions
    if it defines them.
 
-5. **Enter and verify**:
+5. **Enter and verify**: Skip `cd` if your harness already opened the
+   assigned worktree. Otherwise, enter the worktree using the path from
+   step 4 or the path supplied by the harness. Then verify the branch:
 
    ```bash
-   cd <worktrees-dir>/<task-name>
-   git branch --show-current   # must print your new branch, not main
+   git branch --show-current   # must print the task's assigned branch, not main
    ```
 
-   Then install dependencies fresh inside the worktree (worktrees don't
+   Then install dependencies fresh in that checkout (worktrees don't
    share `node_modules`/virtualenvs) and confirm the runtime version the
-   repo requires before running anything.
+   repo requires before running anything; use the repo's documented install
+   and verification commands.
 
 ## Remember
 
