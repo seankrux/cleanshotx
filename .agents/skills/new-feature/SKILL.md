@@ -96,8 +96,10 @@ reuse another agent's worktree or branch.
   cleanup, copy out any generated data, credentials, build outputs, or other
   ignored artifacts that must survive; do not assume a clean `git status`
   means nothing valuable will be deleted.
-- Keep the worktree until the PR is merged or closed. Before cleanup, verify
-  the local task branch has no unpublished commits:
+- Keep the worktree until the PR is merged or closed. Before cleanup, confirm
+  the PR outcome. If it was closed without merging, preserve any commits you
+  still need before deleting anything. If the remote task branch still exists,
+  verify the local task branch has no unpublished commits:
 
   ```bash
   git fetch --prune origin
@@ -105,9 +107,9 @@ reuse another agent's worktree or branch.
     origin/<branch-prefix>/<task-name>
   ```
 
-  If that check fails or the remote branch has already been deleted, stop and
-  preserve or push the missing commits before deleting anything. Only then
-  clean up:
+  If that check fails, stop and preserve or push the missing commits before
+  deleting anything. If the remote branch was deleted after a merge, that is
+  expected and safe; do not treat it as unpublished work. Only then clean up:
 
   ```bash
   cd <repo-root>
