@@ -51,7 +51,7 @@ reuse another agent's worktree or branch.
    repo_root=$(git rev-parse --show-toplevel)
    worktrees_root="$(dirname "$repo_root")/$(basename "$repo_root")-worktrees"
    mkdir -p "$worktrees_root"
-   git worktree add "$worktrees_root/<task-name>" \
+   git worktree add --no-track "$worktrees_root/<task-name>" \
      -b <branch-prefix>/<task-name> origin/HEAD
    ```
 
@@ -72,10 +72,19 @@ reuse another agent's worktree or branch.
 
    The `merge-base` check confirms the checkout includes the latest remote
    default-branch commit. If it fails, stop and update or recreate the task
-   branch before writing code. Then install dependencies fresh in that
-   checkout (worktrees don't share `node_modules`/virtualenvs) and confirm the
-   runtime version the repo requires before running anything; use the repo's
-   documented install and verification commands.
+   branch before writing code. If you are working in a fork, sync its default
+   branch from the upstream repository first.
+
+   Initialize submodules, then install dependencies fresh in that checkout
+   (worktrees share neither dependency directories nor submodule working
+   trees):
+
+   ```bash
+   git submodule update --init --recursive
+   ```
+
+   Confirm the runtime version the repo requires before running anything; use
+   the repo's documented install and verification commands.
 
 ## Remember
 
@@ -101,6 +110,7 @@ reuse another agent's worktree or branch.
   clean up:
 
   ```bash
+  cd <repo-root>
   git worktree remove <worktrees-dir>/<task-name>
   git branch -D <branch-prefix>/<task-name>
   ```
