@@ -363,7 +363,11 @@ window.addEventListener("keydown", (e) => {
   if (mod && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && k === "y") { e.preventDefault(); redo(); }
   else if (mod && k === "s") { e.preventDefault(); save(); }
-  else if (mod && k === "c" && doc) { e.preventDefault(); copy(); }
+  else if (mod && k === "c" && doc) {
+    if (window.getSelection()?.isCollapsed === false) return;
+    e.preventDefault();
+    copy();
+  }
   else if (!mod && k === "c") capture();
   else if (!mod && k === "o") $("#file").click();
   else if (!mod && keys[k]) setTool(keys[k]);
