@@ -345,6 +345,89 @@ test("Escape cancels a shape mid-drag and points clamp to the image", async ({ p
   expect(await page.evaluate(() => window.snapmark.doc.shapes[0].x2)).toBe(400);
 });
 
+const pressCanvas = async (page, x, y) => {
+  const canvas = page.locator("#canvas");
+  await canvas.evaluate((el) => {
+    el.addEventListener("pointerdown", (e) => { el.dataset.testPointerId = String(e.pointerId); }, { once: true });
+  });
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  return Number(await canvas.getAttribute("data-test-pointer-id"));
+};
+
+const overlayHasInk = (page) => page.locator("#overlay").evaluate((el) => {
+  const pixels = el.getContext("2d").getImageData(0, 0, el.width, el.height).data;
+  return pixels.some((value, index) => index % 4 === 3 && value > 0);
+});
+
+const startRectangle = async (page) => {
+  await loadSample(page);
+  await page.click('[data-tool="rect"]');
+  const canvas = page.locator("#canvas");
+  const b = await canvas.boundingBox();
+  const pointerId = await pressCanvas(page, b.x + b.width * 0.1, b.y + b.height * 0.1);
+  await page.mouse.move(b.x + b.width * 0.4, b.y + b.height * 0.4, { steps: 3 });
+  expect(await overlayHasInk(page)).toBe(true);
+  return { canvas, pointerId, b };
+};
+
+for (const event of ["pointercancel", "lostpointercapture"]) {
+  test(event + " clears the preview without committing a shape", async ({ page }) => {
+    const { canvas, pointerId, b } = await startRectangle(page);
+    const overlay = page.locator("#overlay");
+    await overlay.evaluate((el) => {
+      const ctx = el.getContext("2d");
+      const clearRect = ctx.clearRect.bind(ctx);
+      const strokeRect = ctx.strokeRect.bind(ctx);
+      el.drawingOperations = [];
+      ctx.clearRect = (...args) => {
+        el.drawingOperations.push(["clear", ...args]);
+        return clearRect(...args);
+      };
+      ctx.strokeRect = (...args) => {
+        el.drawingOperations.push(["stroke", ...args]);
+        return strokeRect(...args);
+      };
+    });
+    await canvas.evaluate((el, { interruption, id }) => {
+      if (interruption === "lostpointercapture") {
+        el.releasePointerCapture(id);
+      } else {
+        el.dispatchEvent(new PointerEvent(interruption, { pointerId: id, pointerType: "mouse", bubbles: true }));
+      }
+    }, { interruption: event, id: pointerId });
+    await page.mouse.move(b.x + b.width * 0.45, b.y + b.height * 0.45);
+    const operations = await overlay.evaluate((el) => el.drawingOperations);
+    await page.mouse.up();
+    expect(operations).toEqual([["clear", 0, 0, 400, 300]]);
+    expect(await page.evaluate(() => window.snapmark.doc.shapes)).toEqual([]);
+    await expect(page.locator("#undo")).toBeDisabled();
+
+    await drag(page, [20, 20], [100, 80]);
+    expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(1);
+    await expect(page.locator("#undo")).toBeEnabled();
+  });
+}
+
+test("a second pointer cannot change or commit an active shape", async ({ page }) => {
+  const { canvas, pointerId, b } = await startRectangle(page);
+  const preview = await page.locator("#overlay").evaluate((el) => el.toDataURL());
+  await canvas.evaluate((el, { pointerId, b }) => {
+    const event = { pointerId: pointerId + 1, pointerType: "touch", bubbles: true, clientX: b.x + b.width * 0.8, clientY: b.y + b.height * 0.8 };
+    el.dispatchEvent(new PointerEvent("pointercancel", event));
+    el.dispatchEvent(new PointerEvent("lostpointercapture", event));
+    el.dispatchEvent(new PointerEvent("pointermove", event));
+    el.dispatchEvent(new PointerEvent("pointerup", event));
+  }, { pointerId, b });
+  expect(await page.locator("#overlay").evaluate((el, expected) => el.toDataURL() === expected, preview)).toBe(true);
+  expect(await page.evaluate(() => window.snapmark.doc.shapes)).toEqual([]);
+
+  await page.mouse.up();
+  const shapes = await page.evaluate(() => window.snapmark.doc.shapes);
+  expect(shapes).toHaveLength(1);
+  expect(shapes[0].x2).toBe(160);
+});
+
 test("drawing on a 5K image stays responsive", async ({ page }) => {
   await page.evaluate(async () => {
     const c = document.createElement("canvas");
@@ -354,14 +437,13 @@ test("drawing on a 5K image stays responsive", async ({ page }) => {
   });
   await page.click('[data-tool="pen"]');
   const b = await page.locator("#canvas").boundingBox();
-  await page.mouse.move(b.x + 50, b.y + 50);
-  await page.mouse.down();
-  const perMove = await page.evaluate(() => {
+  const pointerId = await pressCanvas(page, b.x + 50, b.y + 50);
+  const perMove = await page.evaluate((pointerId) => {
     const r = canvas.getBoundingClientRect();
     const t = performance.now();
-    for (let i = 0; i < 10; i++) canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: r.left + 60 + i * 5, clientY: r.top + 60, bubbles: true }));
+    for (let i = 0; i < 10; i++) canvas.dispatchEvent(new PointerEvent("pointermove", { pointerId, clientX: r.left + 60 + i * 5, clientY: r.top + 60, bubbles: true }));
     return (performance.now() - t) / 10;
-  });
+  }, pointerId);
   await page.mouse.up();
   expect(perMove).toBeLessThan(60);
 });
