@@ -201,7 +201,7 @@ const point = (e) => {
 const style = () => ({ color: colorInput.value, width: Number(widthInput.value) });
 
 canvas.addEventListener("pointerdown", (e) => {
-  if (!doc) return;
+  if (!doc || e.button !== 0) return;
   const [x, y] = point(e);
   if (tool === "text") {
     editText(e, x, y);
