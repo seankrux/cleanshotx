@@ -15,6 +15,7 @@ enum CaptureMode {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var editors: [EditorWindowController] = []
+    private lazy var settingsController = SettingsWindowController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         defer { handleLaunchArguments() }
@@ -26,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(item("Capture Screen", #selector(captureScreen), "3"))
         menu.addItem(.separator())
         menu.addItem(item("Open Image…", #selector(openImage), "o"))
+        menu.addItem(.separator())
+        menu.addItem(item("Settings…", #selector(openSettings), ","))
         menu.addItem(.separator())
         menu.addItem(item("Quit Snapmark", #selector(NSApplication.terminate(_:)), "q"))
         statusItem.menu = menu
@@ -41,6 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func captureArea() { capture(.area) }
     @objc func captureWindow() { capture(.window) }
     @objc func captureScreen() { capture(.screen) }
+    @objc func openSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        settingsController.showWindow(nil)
+    }
 
     /// Uses the system `screencapture` tool, which handles selection UI and Screen Recording permission.
     private func capture(_ mode: CaptureMode) {
