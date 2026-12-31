@@ -36,18 +36,26 @@ const canvasFrom = (source, w, h) => {
   return c;
 };
 
+let latestImageRequest = 0;
 const loadBitmap = async (blob) => {
+  const request = ++latestImageRequest;
   let bmp;
+  let base;
   try {
     bmp = await createImageBitmap(blob);
+    if (request !== latestImageRequest) return false;
+    base = canvasFrom(bmp, bmp.width, bmp.height);
   } catch {
-    toast("That file isn't an image Snapmark can open");
-    return;
+    if (request === latestImageRequest) toast("That file isn't an image Snapmark can open");
+    return false;
+  } finally {
+    bmp?.close();
   }
-  commit({ base: canvasFrom(bmp, bmp.width, bmp.height), shapes: [] });
+  commit({ base, shapes: [] });
   if (past.length) toast("Opened new image. Undo brings back the previous one");
   $("#board").hidden = false;
   $("#empty").hidden = true;
+  return true;
 };
 
 // ---------- drawing ----------
@@ -224,6 +232,7 @@ canvas.addEventListener("pointerup", () => {
   const tiny = r.w < 3 && r.h < 3 && s.points.length < 3;
   if (tiny) return render();
   if (s.type === "crop") {
+    if (r.w === 0 || r.h === 0) return render();
     const flat = composite(doc);
     const base = document.createElement("canvas");
     base.width = r.w; base.height = r.h;
@@ -256,6 +265,7 @@ const editText = (e, x, y) => {
   };
   input.addEventListener("keydown", (k) => {
     k.stopPropagation();
+    if (k.isComposing || k.keyCode === 229) return;
     if (k.key === "Enter") finish(true);
     if (k.key === "Escape") finish(false);
   });
@@ -293,8 +303,8 @@ const capture = async () => {
     } finally {
       for (const track of stream.getTracks()) track.stop();
     }
-    await loadBitmap(await new Promise((r) => shot.toBlob(r, "image/png")));
-    toast("Captured");
+    const blob = await new Promise((r) => shot.toBlob(r, "image/png"));
+    if (await loadBitmap(blob)) toast("Captured");
   } catch (err) {
     toast(err.name === "NotAllowedError"
       ? "Capture was cancelled or blocked. Check the browser's screen recording permission"
@@ -346,9 +356,12 @@ stage.addEventListener("drop", (e) => {
 
 const keys = { a: "arrow", r: "rect", e: "ellipse", l: "line", p: "pen", h: "highlight", t: "text", n: "step", b: "pixelate", k: "crop" };
 window.addEventListener("keydown", (e) => {
-  if (e.target.matches("input")) return;
-  if (e.key === "Escape" && draft) { draft = null; render(); return; }
   const mod = e.ctrlKey || e.metaKey;
+  if (e.target.matches("input")) {
+    const toolbarControl = e.target.matches('input[type="checkbox"], input[type="range"]');
+    if (!mod || !toolbarControl) return;
+  }
+  if (e.key === "Escape" && draft) { draft = null; render(); return; }
   const k = e.key.toLowerCase();
   if (mod && k === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && k === "y") { e.preventDefault(); redo(); }

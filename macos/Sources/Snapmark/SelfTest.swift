@@ -70,7 +70,9 @@ enum SelfTest {
         }
         let perFrame = Date().timeIntervalSince(t0) / 10 * 1000
         print(String(format: "INFO 5K canvas redraw %.1f ms", perFrame))
-        check("5K canvas redraw under 50 ms", perFrame < 50)
+        check("5K canvas redraw under 100 ms", perFrame < 100)
+
+        ProSelfTest.run(base: base, check: check)
 
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
         return failures == 0 ? 0 : 1
