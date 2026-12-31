@@ -34,6 +34,18 @@ const drag = async (page, [x1, y1], [x2, y2]) => {
   await page.mouse.up();
 };
 
+const deferFileDecodes = async (page) => {
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap.bind(window);
+    const pending = new Map();
+    window.createImageBitmap = (file) => new Promise((resolve, reject) => {
+      pending.set(file.name, () => decode(file).then(resolve, reject));
+    });
+    window.finishDecode = (name) => pending.get(name)();
+  });
+  return (name) => page.evaluate((name) => window.finishDecode(name), name);
+};
+
 test.beforeEach(async ({ page }) => {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -46,9 +58,19 @@ test("screen capture produces an editable image", async ({ page }) => {
   await expect(page.locator("#empty")).toBeVisible();
   await page.click("#capture");
   await expect(page.locator("#canvas")).toBeVisible();
+  await expect(page.locator("#toast")).toHaveText("Captured");
   const { w, h } = await exported(page);
   expect(w).toBeGreaterThan(0);
   expect(h).toBeGreaterThan(0);
+});
+
+test("capture reports a decode failure without announcing success", async ({ page }) => {
+  await page.evaluate(() => {
+    window.createImageBitmap = async () => { throw new Error("Invalid image"); };
+  });
+  await page.click("#capture");
+  await expect(page.locator("#toast")).toHaveText("That file isn't an image Snapmark can open");
+  await expect(page.locator("#empty")).toBeVisible();
 });
 
 test("rectangle draws in the chosen color, undo and redo work", async ({ page }) => {
@@ -95,6 +117,38 @@ test("text tool places typed text", async ({ page }) => {
   expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(1);
 });
 
+for (const key of ["Enter", "Escape"]) {
+  test(`text editor ignores ${key} during IME composition`, async ({ page, context, browserName }) => {
+    test.skip(browserName !== "chromium", "Uses the Chromium IME protocol");
+    await loadSample(page);
+    await page.click('[data-tool="text"]');
+    await drag(page, [30, 30], [30, 30]);
+    const input = page.locator("#text-entry");
+    await expect(input).toBeFocused();
+
+    if (key === "Escape") await page.keyboard.insertText("Keep ");
+    const ime = await context.newCDPSession(page);
+    await ime.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 });
+    await page.keyboard.press(key);
+    await expect(input).toBeFocused();
+    expect(await page.evaluate(() => window.snapmark.doc.shapes)).toEqual([]);
+
+    if (key === "Enter") {
+      await ime.send("Input.insertText", { text: "日本" });
+      await expect(input).toHaveValue("日本");
+      await page.keyboard.press("Enter");
+      const shape = await page.evaluate(() => window.snapmark.doc.shapes[0]);
+      expect(shape).toMatchObject({ type: "text", text: "日本" });
+    } else {
+      await ime.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+      await expect(input).toHaveValue("Keep ");
+      await page.keyboard.press("Escape");
+      expect(await page.evaluate(() => window.snapmark.doc.shapes)).toEqual([]);
+    }
+    await expect(input).toHaveCount(0);
+  });
+}
+
 test("pixelate removes detail from the region", async ({ page }) => {
   await loadSample(page);
   const before = await exported(page, [[250, 50], [252, 50]]);
@@ -132,6 +186,50 @@ test("keyboard shortcuts switch tools", async ({ page }) => {
   await expect(page.locator('[data-tool="pixelate"]')).toHaveAttribute("aria-pressed", "true");
 });
 
+for (const [name, selector, nativeKey] of [
+  ["Frame", "#frame", "Space"],
+  ["Stroke width", "#width", "ArrowRight"],
+]) {
+  test(`document shortcuts work while ${name} has focus`, async ({ page }) => {
+    await loadSample(page);
+    await page.click('[data-tool="rect"]');
+    await drag(page, [20, 20], [150, 120]);
+
+    const control = page.locator(selector);
+    await control.focus();
+    await page.keyboard.press(nativeKey);
+    if (selector === "#frame") await expect(control).toBeChecked();
+    else await expect(control).toHaveValue("5");
+
+    const shapeCount = () => page.evaluate(() => window.snapmark.doc.shapes.length);
+    for (const modifier of ["Control", "Meta"]) {
+      await page.keyboard.press(`${modifier}+z`);
+      expect(await shapeCount()).toBe(0);
+      await page.keyboard.press(`${modifier}+Shift+z`);
+      expect(await shapeCount()).toBe(1);
+    }
+
+    const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]);
+    expect(download.suggestedFilename()).toMatch(/^snapmark-.*\.png$/);
+    await expect(control).toBeFocused();
+  });
+}
+
+test("undo in annotation text leaves the drawing intact", async ({ page }) => {
+  await loadSample(page);
+  await page.click('[data-tool="rect"]');
+  await drag(page, [20, 20], [150, 120]);
+  await page.click('[data-tool="text"]');
+  await drag(page, [30, 30], [30, 30]);
+
+  const entry = page.locator("#text-entry");
+  await expect(entry).toBeFocused();
+  await page.keyboard.type("Draft annotation");
+  await page.keyboard.press("Control+z");
+  await expect(entry).toHaveValue("");
+  expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(1);
+});
+
 test("installable: manifest loads and service worker activates for offline use", async ({ page, context }) => {
   const m = await (await page.request.get("/manifest.webmanifest")).json();
   expect(m).toMatchObject({ name: "Snapmark", display: "standalone" });
@@ -162,6 +260,57 @@ test("opening a new image keeps the previous one recoverable with undo", async (
   expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(0);
   await page.click("#undo");
   expect(await page.evaluate(() => window.snapmark.doc.shapes.length)).toBe(1);
+});
+
+test("a slower image selection cannot replace the latest selection", async ({ page }) => {
+  await loadSample(page);
+  const finishDecode = await deferFileDecodes(page);
+
+  const openImage = async (name, width) => {
+    const data = await page.evaluate((width) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = 40;
+      return canvas.toDataURL("image/png").split(",")[1];
+    }, width);
+    await page.locator("#file").setInputFiles({ name, mimeType: "image/png", buffer: Buffer.from(data, "base64") });
+  };
+  await openImage("first.png", 120);
+  await openImage("second.png", 240);
+
+  const visibleWidth = () => page.locator("#canvas").evaluate((canvas) => canvas.width);
+  await finishDecode("second.png");
+  const afterSecond = await visibleWidth();
+  await finishDecode("first.png");
+  const afterFirst = await visibleWidth();
+  await page.click("#undo");
+  const afterUndo = await visibleWidth();
+  await page.click("#redo");
+  const afterRedo = await visibleWidth();
+
+  expect({ afterSecond, afterFirst, afterUndo, afterRedo }).toEqual({
+    afterSecond: 240, afterFirst: 240, afterUndo: 400, afterRedo: 240,
+  });
+});
+
+test("only the latest image selection can report a decode error", async ({ page }) => {
+  await loadSample(page);
+  const finishDecode = await deferFileDecodes(page);
+  const openInvalidImage = (name) => page.locator("#file").setInputFiles({
+    name, mimeType: "image/png", buffer: Buffer.from("invalid image"),
+  });
+  await openInvalidImage("first.png");
+  await openInvalidImage("second.png");
+
+  const toast = page.locator("#toast");
+  await finishDecode("first.png");
+  const afterFirst = await toast.textContent();
+  await finishDecode("second.png");
+
+  expect(afterFirst).toBe("");
+  await expect(toast).toHaveText("That file isn't an image Snapmark can open");
+  await expect(page.locator("#canvas")).toHaveJSProperty("width", 400);
+  await expect(page.locator("#undo")).toBeDisabled();
 });
 
 test("a corrupt file shows an error instead of throwing", async ({ page }) => {
@@ -235,3 +384,21 @@ test("capture tells the user what to do while the picker is open", async ({ page
   await page.click("#capture");
   await expect(page.locator("#toast")).toHaveText(/Choose a screen/);
 });
+
+for (const [axis, end] of [
+  ["horizontal", [250, 50]],
+  ["vertical", [50, 150]],
+]) {
+  test(`a ${axis} crop drag leaves the image unchanged`, async ({ page }) => {
+    await loadSample(page);
+    await page.click('[data-tool="crop"]');
+    await drag(page, [50, 50], end);
+    const size = await page.evaluate(() => {
+      const { width, height } = window.snapmark.doc.base;
+      return [width, height];
+    });
+    expect(size).toEqual([400, 300]);
+    await expect(page.locator("#undo")).toBeDisabled();
+    expect(await exported(page)).toMatchObject({ w: 400, h: 300 });
+  });
+}
